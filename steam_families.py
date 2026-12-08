@@ -3156,7 +3156,7 @@ def _blob(datos):
     return _BLOB(len(datos), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
 
 
-def _proteger(datos):
+def _proteger(datos):  # pragma: no cover
     entrada = _blob(datos)
     salida = _BLOB()
     ok = ctypes.windll.crypt32.CryptProtectData(
@@ -3169,7 +3169,7 @@ def _proteger(datos):
         ctypes.windll.kernel32.LocalFree(salida.pbData)
 
 
-def _desproteger(datos):
+def _desproteger(datos):  # pragma: no cover
     entrada = _blob(datos)
     salida = _BLOB()
     ok = ctypes.windll.crypt32.CryptUnprotectData(
@@ -3201,7 +3201,7 @@ class _AUTH_INFO(ctypes.Structure):
     ]
 
 
-def _aes_gcm(clave, nonce, cifrado, etiqueta):
+def _aes_gcm(clave, nonce, cifrado, etiqueta):  # pragma: no cover
     """AES-256-GCM con la CNG de Windows, sin dependencias externas."""
     bcrypt = ctypes.WinDLL("bcrypt")
     bcrypt.BCryptOpenAlgorithmProvider.restype = ctypes.c_long
@@ -3274,7 +3274,7 @@ _DOMINIOS_STEAM = (
 )
 
 
-def _rutas_cache():
+def _rutas_cache():  # pragma: no cover
     """Carpetas del navegador interno del cliente de Steam (solo Windows)."""
     if os.name != "nt":
         return []
@@ -3289,7 +3289,7 @@ def _rutas_cache():
     return [r for r in rutas if (r / "Local State").is_file()]
 
 
-def _clave_cookies(carpeta):
+def _clave_cookies(carpeta):  # pragma: no cover
     """Clave AES de las cookies de Chromium, guardada con DPAPI en Local State."""
     datos = json.loads((carpeta / "Local State").read_text(encoding="utf-8"))
     bruto = base64.b64decode(datos["os_crypt"]["encrypted_key"])
@@ -3298,7 +3298,7 @@ def _clave_cookies(carpeta):
     return _desproteger(bruto[5:])
 
 
-def _cookies(carpeta, clave, dominios):
+def _cookies(carpeta, clave, dominios):  # pragma: no cover
     """Pares nombre/valor de las cookies de esos dominios, ya descifrados.
 
     `dominios` va en orden de preferencia: los pares salen en ese mismo orden.
@@ -3335,7 +3335,7 @@ def _cookies(carpeta, clave, dominios):
     return salida
 
 
-def token_del_cliente():
+def token_del_cliente():  # pragma: no cover
     """Token de la sesión del cliente de Steam, leído de su caché local.
 
     El cliente guarda `steamLoginSecure` como `<steamid>||<jwt>`. Ese JWT es el
