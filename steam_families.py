@@ -134,8 +134,8 @@ def api_get(metodo, params, intentos=3):
                 # en cada apertura: se borra y la próxima vez se pide uno nuevo.
                 if params.get("access_token") and params["access_token"] == leer_token():
                     olvidar_token()
-                pista = tr("\nSteam ha rechazado el token. Saca uno nuevo y cópialo entero con el marcador «Copiar token».",
-                           "\nSteam rejected the token. Get a new one and copy it whole with the “Copy token” bookmark.")
+                pista = tr("\nSteam ha rechazado el token. Inicia sesión de nuevo con --login-qr.",
+                           "\nSteam rejected the token. Sign in again with --login-qr.")
             else:
                 pista = ""
             die(tr(f"{metodo} devolvió HTTP {e.code}\n{cuerpo}{pista}",
@@ -3275,9 +3275,11 @@ def guardar_token(token):
 
 def leer_token():
     token = _leer_secreto(ruta_token())
-    if not token or token_caducado(token):
-        return None
-    return token
+    if token and not token_caducado(token):
+        return token
+    # Caducado o ausente: si hay sesión por QR guardada, se renueva sola.
+    nuevo = renovar_token_guardado()
+    return nuevo
 
 
 def olvidar_token():
@@ -3296,6 +3298,130 @@ def guardar_clave(clave):
 
 def leer_clave():
     return _leer_secreto(ruta_clave())
+
+
+# ---------- inicio de sesión por QR (sin copiar tokens a mano) ----------
+# Steam retiró en diciembre de 2026 el endpoint que daba el token web. La
+# alternativa es la API de autenticación: se aprueba un QR en la app móvil de
+# Steam, se guarda un token de refresco (dura meses) y con él se pide cada día
+# un token de acceso nuevo. La contraseña nunca pasa por este programa.
+
+def ruta_refresco():
+    """Misma carpeta que el token, fichero aparte."""
+    ruta = ruta_token()
+    return None if ruta is None else ruta.with_name("refresh.bin")
+
+
+def api_post(servicio, campos):
+    """POST sin token a la API de autenticación. Devuelve el 'response' o lanza OSError."""
+    url = f"{API}/IAuthenticationService/{servicio}/v1/"
+    datos = urllib.parse.urlencode(campos).encode()
+    req = urllib.request.Request(url, data=datos, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.load(resp).get("response", {})
+    except urllib.error.HTTPError as e:
+        raise OSError(f"{servicio} devolvió HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+        raise OSError(f"{servicio}: {getattr(e, 'reason', e)}") from None
+
+
+def qr_iniciar():
+    """Pide a Steam un QR. Devuelve (url_del_qr, client_id, request_id)."""
+    r = api_post("BeginAuthSessionViaQR", {
+        "device_friendly_name": "Steam Families", "platform_type": 2,
+        "website_id": "Store"})
+    if not r.get("challenge_url") or not r.get("client_id") or not r.get("request_id"):
+        raise OSError("Steam no devolvió un QR válido")
+    return r["challenge_url"], r["client_id"], r["request_id"]
+
+
+def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
+    """Espera a que el QR se apruebe en el móvil. Devuelve el token de refresco.
+
+    Si Steam renueva el QR mientras tanto, se avisa con `en_url(nueva_url)`.
+    """
+    limite = time.time() + espera
+    while time.time() < limite:
+        time.sleep(intervalo)
+        r = api_post("PollAuthSessionStatus",
+                     {"client_id": client_id, "request_id": request_id})
+        if r.get("new_client_id"):
+            client_id = r["new_client_id"]
+        if r.get("new_challenge_url") and en_url:
+            en_url(r["new_challenge_url"])
+        if r.get("refresh_token"):
+            return r["refresh_token"]
+    raise OSError("el QR no se aprobó a tiempo")
+
+
+def token_desde_refresco(refresco):
+    """Token de acceso (JWT, ~24 h) a partir del token de refresco."""
+    try:
+        sid = steamid_del_token_sin_validar(refresco)
+    except Exception:
+        raise OSError("el token de refresco no es legible") from None
+    r = api_post("GenerateAccessTokenForApp",
+                 {"refresh_token": refresco, "steamid": sid})
+    token = r.get("access_token")
+    if not token:
+        raise OSError("Steam no devolvió un token de acceso")
+    return token
+
+
+def steamid_del_token_sin_validar(jwt):
+    parte = jwt.split(".")[1]
+    parte += "=" * (-len(parte) % 4)
+    return str(json.loads(base64.urlsafe_b64decode(parte))["sub"])
+
+
+def guardar_refresco(refresco):
+    return _guardar_secreto(ruta_refresco(), refresco)
+
+
+def renovar_token_guardado():
+    """Con una sesión por QR guardada, pide un token de acceso nuevo y lo guarda."""
+    refresco = _leer_secreto(ruta_refresco())
+    if not refresco or token_caducado(refresco):
+        return None
+    try:
+        token = token_desde_refresco(refresco)
+    except OSError:
+        return None
+    guardar_token(token)
+    return token
+
+
+def mostrar_qr(url):
+    """QR en la terminal si el módulo opcional `qrcode` está; si no, la dirección."""
+    try:
+        import qrcode
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.make(fit=True)
+        qr.print_ascii(invert=True)
+    except Exception:
+        print("Instala `pip install qrcode` para ver el QR aquí. Mientras tanto, "
+              "abre esta dirección en el móvil con la app de Steam:")
+    print(url)
+
+
+def iniciar_sesion_qr():
+    """Flujo de línea de comandos: muestra el QR, espera y guarda la sesión."""
+    try:
+        url, cid, rid = qr_iniciar()
+        print("Escanea el QR con la app móvil de Steam (Steam Guard > Iniciar sesión con QR).")
+        mostrar_qr(url)
+        refresco = qr_esperar(cid, rid, en_url=mostrar_qr)
+        token = token_desde_refresco(refresco)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if not guardar_refresco(refresco) or not guardar_token(token):
+        print("error: no pude guardar la sesión en este equipo", file=sys.stderr)
+        return 1
+    print("Sesión guardada. El token se renovará solo cada 24 h.")
+    return 0
 
 
 def olvidar_clave():
@@ -4484,6 +4610,8 @@ def main(argv=None):
         description="Exporta la biblioteca familiar de Steam y detecta novedades.")
     p.add_argument("--datos", default=".", help="carpeta de datos (por defecto, la actual)")
     p.add_argument("--token", default="", help="webapi_token; si no, variable STEAM_WEBAPI_TOKEN")
+    p.add_argument("--login-qr", action="store_true",
+                   help="inicia sesión aprobando un QR en la app móvil de Steam")
     p.add_argument("--api-key", default="", help="API key opcional de Steam para los nombres")
     p.add_argument("--exportar", action="store_true", help="exporta sin abrir la interfaz")
     p.add_argument("--panel", action="store_true", help="solo regenera el panel")
@@ -4505,6 +4633,9 @@ def main(argv=None):
             flujo.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+
+    if args.login_qr:
+        return iniciar_sesion_qr()
 
     if args.panel:
         try:
