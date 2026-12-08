@@ -91,6 +91,8 @@ class PruebaInterfaz(unittest.TestCase):
         sfl.ruta_token = lambda: cls.datos / "token.bin"
         cls.cliente_original = sfl.token_del_cliente
         sfl.token_del_cliente = lambda: None
+        cls.bloqueo_original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: False
 
         sfl.Handler.datos = cls.datos
         cls.cada_original = sfl.Handler.cada
@@ -112,6 +114,7 @@ class PruebaInterfaz(unittest.TestCase):
         sfl.Handler.cada = cls.cada_original
         sfl.ruta_token = cls.ruta_original
         sfl.token_del_cliente = cls.cliente_original
+        sfl._cookies_bloqueadas = cls.bloqueo_original
         cls.tmp.cleanup()
 
     def pagina(self, ruta="/"):
@@ -984,6 +987,20 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
             self.assertEqual(pagina.evaluate("document.activeElement.id"), "token")
         finally:
+            sfl.olvidar_token()
+
+    def test_aviso_token_bloqueado(self):
+        original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: True
+        try:
+            sfl.olvidar_token()
+            pagina = self.pagina("/")
+            pagina.wait_for_selector("#avisoToken", state="visible")
+            self.assertIn("bloqueado", pagina.inner_text("#avisoToken"))
+            self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
+            self.assertIn("bloquea", pagina.inner_text("#estado"))
+        finally:
+            sfl._cookies_bloqueadas = original
             sfl.olvidar_token()
 
     def test_panel_avisa_token_caducado(self):

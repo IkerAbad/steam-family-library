@@ -812,6 +812,20 @@ class PruebaTokenDelClienteEstado(unittest.TestCase):
             finally:
                 sfl.ruta_token = original
 
+    def test_estado_bloqueado_sin_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = sfl.ruta_token
+            sfl.ruta_token = lambda: pathlib.Path(tmp) / "token.bin"
+            try:
+                with mock.patch.object(sfl, "token_del_cliente", return_value=None):
+                    with mock.patch.object(sfl, "_cookies_bloqueadas", return_value=True):
+                        estado = sfl.estado_token()
+                self.assertFalse(estado["guardado"])
+                self.assertTrue(estado["bloqueado"])
+                self.assertEqual(estado["motivo"], "bloqueado")
+            finally:
+                sfl.ruta_token = original
+
     def test_leer_token_usa_el_cliente_sin_guardarlo(self):
         with tempfile.TemporaryDirectory() as tmp:
             original = sfl.ruta_token

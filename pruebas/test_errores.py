@@ -232,11 +232,13 @@ class PruebaErroresComunes(unittest.TestCase):
             try:
                 sfl.guardar_token("no.es.un.jwt")
                 with mock.patch.object(sfl, "token_del_cliente", return_value=None):
-                    estado = sfl.estado_token()
-                    self.assertTrue(estado["guardado"])
-                    self.assertTrue(estado["caducado"])
-                    self.assertEqual(estado["motivo"], "invalido")
-                    self.assertIsNone(sfl.leer_token())
+                    with mock.patch.object(sfl, "_cookies_bloqueadas", return_value=False):
+                        estado = sfl.estado_token()
+                        self.assertTrue(estado["guardado"])
+                        self.assertTrue(estado["caducado"])
+                        self.assertEqual(estado["motivo"], "invalido")
+                        self.assertFalse(estado["bloqueado"])
+                        self.assertIsNone(sfl.leer_token())
             finally:
                 sfl.ruta_token = original
 
@@ -248,11 +250,12 @@ class PruebaErroresComunes(unittest.TestCase):
             sfl.ruta_token = lambda: ruta
             try:
                 with mock.patch.object(sfl, "token_del_cliente", return_value=None):
-                    estado = sfl.estado_token()
-                    self.assertTrue(estado["guardado"])
-                    self.assertTrue(estado["caducado"])
-                    self.assertEqual(estado["motivo"], "invalido")
-                    self.assertIsNone(sfl.leer_token())
+                    with mock.patch.object(sfl, "_cookies_bloqueadas", return_value=False):
+                        estado = sfl.estado_token()
+                        self.assertTrue(estado["guardado"])
+                        self.assertTrue(estado["caducado"])
+                        self.assertEqual(estado["motivo"], "invalido")
+                        self.assertIsNone(sfl.leer_token())
             finally:
                 sfl.ruta_token = original
 

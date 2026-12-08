@@ -41,7 +41,7 @@ from pathlib import Path
 API = "https://api.steampowered.com"
 COMUNIDAD = "https://steamcommunity.com"
 TIENDA = "https://store.steampowered.com"
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 UA = f"steam-family-library/{VERSION}"
 EXCLUDE_REASONS = {
     0: "",
@@ -1057,6 +1057,7 @@ const TEXTOS = {
     detenida: "Aplicación detenida",
     detenidaTexto: "Ya puedes cerrar esta pestaña.",
     tokenCaducadoPanel: "La sesión de Steam ha caducado: el panel no se actualizará hasta que abras la app.",
+    tokenBloqueadoPanel: "Steam bloquea su fichero de cookies mientras está abierto: abre la app y ciérralo un momento.",
     tokenInvalidoPanel: "El token guardado no se puede leer.",
     tokenCaducaProntoPanel: "La sesión caduca pronto: quedan %n% h.",
     abrirAppToken: "Abrir la app para actualizar",
@@ -1194,6 +1195,7 @@ const TEXTOS = {
     detenida: "Application stopped",
     detenidaTexto: "You can close this tab now.",
     tokenCaducadoPanel: "The Steam session has expired: the dashboard will not update until you open the app.",
+    tokenBloqueadoPanel: "Steam locks its cookie file while it is open: open the app and close it for a moment.",
     tokenInvalidoPanel: "The stored token cannot be read.",
     tokenCaducaProntoPanel: "The session expires soon: %n% h left.",
     abrirAppToken: "Open the app to update",
@@ -2817,13 +2819,16 @@ async function hayPanelNuevo() {
 
 function pintaToken(estado) {
   const caja = $("tokenAviso");
-  if (!estado || !estado.guardado || (!estado.caducado && estado.motivo !== "pronto")) {
+  if (!estado || (!estado.bloqueado && !estado.guardado) ||
+      (!estado.bloqueado && !estado.caducado && estado.motivo !== "pronto")) {
     caja.hidden = true;
     $("tokenAvisoTexto").textContent = "";
     return;
   }
   caja.hidden = false;
-  if (estado.caducado) {
+  if (estado.bloqueado) {
+    $("tokenAvisoTexto").textContent = T("tokenBloqueadoPanel");
+  } else if (estado.caducado) {
     $("tokenAvisoTexto").textContent = estado.motivo === "invalido"
       ? T("tokenInvalidoPanel") : T("tokenCaducadoPanel");
   } else {
@@ -3067,7 +3072,7 @@ def generar_panel(datos):
     try:
         escribir_atomico(salida, html)
     except OSError as e:
-        die(f"no puedo escribir {salida}: {e}")
+        die(tr(f"no puedo escribir {salida}: {e}", f"cannot write {salida}: {e}"))
 
     return {"juegos": len(juegos), "prestados": len(prestados)}
 
@@ -3396,31 +3401,57 @@ def token_caducado(token):
     return exp is None or datetime.now(tz=timezone.utc).timestamp() > exp
 
 
+def _cookies_bloqueadas():
+    """True si Steam tiene su base de cookies abierta y no deja leerla.
+
+    Mientras el cliente está abierto, CEF abre el fichero sin compartirlo, así
+    que ningún otro proceso puede leerlo. Al cerrarlo queda libre.
+    """
+    if os.name != "nt":
+        return False
+    for carpeta in _rutas_cache():
+        origen = carpeta / "Default" / "Network" / "Cookies"
+        if not origen.is_file():
+            continue
+        try:
+            with open(origen, "rb") as f:
+                f.read(1)
+        except OSError:
+            return True
+    return False
+
+
 def estado_token():
     """Estado no secreto del token en uso, para guiar la renovación."""
     ruta = ruta_token()
     token = _leer_secreto(ruta)
     origen = "guardado"
-    if not token or token_caducado(token):
+    valido = bool(token) and not token_caducado(token)
+    if not valido:
         fresco = token_del_cliente()
         if fresco:
-            token, origen = fresco, "cliente"
+            token, origen, valido = fresco, "cliente", True
+    bloqueado = not valido and _cookies_bloqueadas()
     if not token:
         if ruta is not None and ruta.exists():
             return {"guardado": True, "caduca": "", "caducado": True,
-                    "horas": 0, "motivo": "invalido", "origen": "guardado"}
+                    "horas": 0, "motivo": "invalido", "origen": "guardado",
+                    "bloqueado": bloqueado}
         return {"guardado": False, "caduca": "", "caducado": False,
-                "horas": 0, "motivo": "ausente", "origen": ""}
+                "horas": 0, "motivo": "bloqueado" if bloqueado else "ausente",
+                "origen": "", "bloqueado": bloqueado}
     exp = caducidad_token(token)
     if exp is None:
         return {"guardado": True, "caduca": "", "caducado": True,
-                "horas": 0, "motivo": "invalido", "origen": origen}
+                "horas": 0, "motivo": "invalido", "origen": origen,
+                "bloqueado": bloqueado}
     restante = exp - datetime.now(tz=timezone.utc).timestamp()
     caducado = restante <= 0
     horas = max(0, int(restante // 3600))
     motivo = "caducado" if caducado else ("pronto" if restante < 2 * 3600 else "ok")
     return {"guardado": True, "caduca": caduca_token(token), "caducado": caducado,
-            "horas": horas, "motivo": motivo, "origen": origen}
+            "horas": horas, "motivo": motivo, "origen": origen,
+            "bloqueado": bloqueado}
 
 
 def _guardar_secreto(ruta, texto):
@@ -3498,36 +3529,44 @@ def olvidar_clave():
 
 
 def carpeta_de_datos(texto):
-    """Comprueba la ruta antes de tocar nada y explica el problema en castellano."""
+    """Comprueba la ruta antes de tocar nada y explica el problema."""
     texto = (texto or "").strip()
     if not texto:
-        raise SystemExit("la carpeta de datos está vacía. Pasa --datos <ruta>.")
+        raise SystemExit(tr("la carpeta de datos está vacía. Pasa --datos <ruta>.",
+                            "the data folder is empty. Pass --datos <path>."))
     raros = sorted({c for c in texto if c in PROHIBIDOS}) if os.name == "nt" else []
     if raros:
-        raise SystemExit(
+        raise SystemExit(tr(
             f"la ruta de datos lleva caracteres no válidos: {texto}\n"
             f"sobran {', '.join(raros)}. Suele pasar cuando el .cmd pasa \"%~dp0\" "
-            "y la barra final se come la comilla: usa \"%~dp0.\"."
-        )
+            "y la barra final se come la comilla: usa \"%~dp0.\".",
+            f"the data path has invalid characters: {texto}\n"
+            f"remove {', '.join(raros)}. This usually happens when the .cmd passes "
+            "\"%~dp0\" and the trailing slash eats the quote: use \"%~dp0.\"."))
     ruta = Path(texto).expanduser()
     try:
         ruta = ruta.resolve()
     except OSError as e:
-        raise SystemExit(f"no puedo resolver la ruta {texto}: {e}")
+        raise SystemExit(tr(f"no puedo resolver la ruta {texto}: {e}",
+                            f"cannot resolve the path {texto}: {e}"))
     if ruta.exists() and not ruta.is_dir():
-        raise SystemExit(f"{ruta} existe y no es una carpeta.")
+        raise SystemExit(tr(f"{ruta} existe y no es una carpeta.",
+                            f"{ruta} exists and it is not a folder."))
     try:
         ruta.mkdir(parents=True, exist_ok=True)
     except OSError as e:
-        raise SystemExit(f"no puedo crear o abrir la carpeta {ruta}: {e}")
+        raise SystemExit(tr(f"no puedo crear o abrir la carpeta {ruta}: {e}",
+                            f"cannot create or open the folder {ruta}: {e}"))
     if not ruta.is_dir():
-        raise SystemExit(f"{ruta} no es una carpeta.")
+        raise SystemExit(tr(f"{ruta} no es una carpeta.",
+                            f"{ruta} is not a folder."))
     try:
         prueba = ruta / ".escritura.tmp"
         prueba.write_text("ok", encoding="utf-8")
         prueba.unlink()
     except OSError as e:
-        raise SystemExit(f"la carpeta {ruta} no admite escritura: {e}")
+        raise SystemExit(tr(f"la carpeta {ruta} no admite escritura: {e}",
+                            f"the folder {ruta} is not writable: {e}"))
     return ruta
 
 
@@ -3801,14 +3840,21 @@ class Handler(BaseHTTPRequestHandler):
                 token = leer_token() or ""
             if not token:
                 caducado = bool(guardado) and token_caducado(guardado)
-                codigo = "token_caducado" if caducado else "token_ausente"
-                error = tr(
-                    "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta, o pega un token a mano",
-                    "the stored session has expired and the Steam client has no fresh one. Open Steam and sign in, or paste a token by hand",
-                ) if caducado else tr(
-                    "no hay token: abre el cliente de Steam y entra en tu cuenta, o pega uno a mano",
-                    "there is no token: open the Steam client and sign in, or paste one by hand",
-                )
+                if _cookies_bloqueadas():
+                    codigo = "token_bloqueado"
+                    error = tr(
+                        "Steam tiene bloqueado su fichero de cookies mientras está abierto. Ciérralo un momento y vuelve a pulsar Actualizar, o pega el token a mano",
+                        "Steam keeps its cookie file locked while it is open. Close it for a moment and press Update again, or paste the token by hand",
+                    )
+                else:
+                    codigo = "token_caducado" if caducado else "token_ausente"
+                    error = tr(
+                        "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta, o pega un token a mano",
+                        "the stored session has expired and the Steam client has no fresh one. Open Steam and sign in, or paste a token by hand",
+                    ) if caducado else tr(
+                        "no hay token: abre el cliente de Steam y entra en tu cuenta, o pega uno a mano",
+                        "there is no token: open the Steam client and sign in, or paste one by hand",
+                    )
                 self._enviar(400, {"ok": False, "codigo": codigo, "error": error})
                 return
             if len(token) > 4000:
@@ -4074,11 +4120,11 @@ const TEXTOS = {
   es: {
     sub: "Exporta tu biblioteca familiar, separa lo que te prestan y detecta qué ha entrado nuevo.",
     paso1: "Paso 1 · Steam",
-    paso1Texto: 'Abre el cliente de Steam y entra en tu cuenta. El programa lee de ahí el token de la sesión y no hay que copiar nada.',
+    paso1Texto: 'Steam guarda la sesión en su navegador interno. Si el cliente está cerrado, el programa lee el token de ahí y no hay que copiar nada; mientras está abierto, ese fichero queda bloqueado y el token se pega a mano.',
     porQue: "¿De dónde sale el token?",
     porQue1: "Steam guarda la sesión de su navegador interno en una cookie llamada <code>steamLoginSecure</code>.",
     porQue2: "El programa descifra esa cookie en tu equipo con la clave de Windows y usa el JWT que lleva dentro.",
-    porQue3: "El JWT caduca en unas 24 horas. Mientras el cliente siga abierto, se renueva solo.",
+    porQue3: "El fichero solo se puede leer con Steam cerrado. El JWT caduca en unas 24 horas y queda guardado hasta entonces.",
     paso2: "Paso 2 · Actualiza",
     tokenPlaceholder: "steamLoginSecure, o solo la parte de después de ||",
     tokenEtiqueta: "Token de Steam",
@@ -4087,7 +4133,7 @@ const TEXTOS = {
     ocultar: "Ocultar",
     lanzar: "Actualizar",
     manualTitulo: "Pegar el token a mano",
-    manualTexto: 'Solo hace falta si el programa no encuentra el cliente de Steam. Abre la tienda en el navegador, entra en tu cuenta, pulsa F12 y ve a <b>Application → Cookies → store.steampowered.com</b>. Copia el valor de <code>steamLoginSecure</code> entero: vale tal cual, con el SteamID y el <code>||</code> delante.',
+    manualTexto: 'Hace falta si el programa no encuentra el cliente o si Steam está abierto, porque entonces no deja leer su fichero. Abre la tienda en el navegador, entra en tu cuenta, pulsa F12 y ve a <b>Application → Cookies → store.steampowered.com</b>. Copia el valor de <code>steamLoginSecure</code> entero: vale tal cual, con el SteamID y el <code>||</code> delante.',
     guardaTitulo: "Qué guarda y qué no",
     guarda1: "<b>La cookie no sale de tu equipo.</b> Se descifra en memoria para sacar el token y no se envía a ningún sitio.",
     guarda2: 'El JWT caduca en 24 h. Si marcas «recordar», queda cifrado con DPAPI en <code>%LOCALAPPDATA%\\SteamFamilies\\token.bin</code>; en Linux y macOS, con permisos 600 en <code>~/.local/share/steam-families/</code>.',
@@ -4135,11 +4181,13 @@ const TEXTOS = {
     faltaToken: "Abre el cliente de Steam y entra en tu cuenta, o pega un token a mano. Después pulsa Actualizar.",
     tokenCaducadoAviso: "La sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta.",
     tokenInvalidoAviso: "El token guardado no se puede leer. Abre el cliente de Steam y entra en tu cuenta, o pega uno nuevo.",
-    tokenCaducaPronto: "La sesión caduca pronto: quedan %n% h. Mientras el cliente siga abierto, se renueva sola.",
-    tokenCaducaMenos: "La sesión caduca en menos de una hora. Mientras el cliente siga abierto, se renueva sola.",
+    tokenBloqueadoAviso: "Steam tiene bloqueado su fichero de cookies mientras está abierto. Ciérralo un momento y la app lo leerá sola, o pega el token a mano debajo.",
+    tokenCaducaPronto: "La sesión caduca pronto: quedan %n% h. Al cerrar Steam, la app la renueva sola.",
+    tokenCaducaMenos: "La sesión caduca en menos de una hora. Al cerrar Steam, la app la renueva sola.",
     caducoEl: "Caducó el",
     tokenCaducadoEstado: "Sesión caducada. Abre el cliente de Steam y entra en tu cuenta.",
     tokenInvalidoEstado: "El token guardado no es válido. Abre el cliente de Steam o pega uno nuevo.",
+    tokenBloqueadoEstado: "Falta el token: Steam bloquea su fichero mientras está abierto.",
     guardadoActualizando: "Actualizando con la sesión de Steam…",
     consultando: "Consultando Steam. La primera vez tarda unos segundos más porque busca los nombres de los miembros…",
     listoGuardado: "Listo. Sesión de Steam válida hasta el",
@@ -4158,11 +4206,11 @@ const TEXTOS = {
   en: {
     sub: "Export your family library, split what is shared with you and spot what is new.",
     paso1: "Step 1 · Steam",
-    paso1Texto: 'Open the Steam client and sign in. The program reads the session token from it, so there is nothing to copy.',
+    paso1Texto: 'Steam keeps the session in its built-in browser. If the client is closed, the program reads the token from there and there is nothing to copy; while it is open, that file is locked and the token is pasted by hand.',
     porQue: "Where does the token come from?",
     porQue1: "Steam keeps the session of its built-in browser in a cookie called <code>steamLoginSecure</code>.",
     porQue2: "The program decrypts that cookie on your computer with the Windows key and uses the JWT inside.",
-    porQue3: "The JWT expires after about 24 hours. While the client stays open, it is renewed on its own.",
+    porQue3: "The file can only be read while Steam is closed. The JWT expires after about 24 hours and stays stored until then.",
     paso2: "Step 2 · Update",
     tokenPlaceholder: "steamLoginSecure, or just the part after ||",
     tokenEtiqueta: "Steam token",
@@ -4171,7 +4219,7 @@ const TEXTOS = {
     ocultar: "Hide",
     lanzar: "Update",
     manualTitulo: "Paste the token by hand",
-    manualTexto: 'Only needed if the program cannot find the Steam client. Open the store in your browser, sign in, press F12 and go to <b>Application → Cookies → store.steampowered.com</b>. Copy the whole <code>steamLoginSecure</code> value: it works as is, with the SteamID and the <code>||</code> in front.',
+    manualTexto: 'Needed if the program cannot find the client, or if Steam is open, because then it will not let its file be read. Open the store in your browser, sign in, press F12 and go to <b>Application → Cookies → store.steampowered.com</b>. Copy the whole <code>steamLoginSecure</code> value: it works as is, with the SteamID and the <code>||</code> in front.',
     guardaTitulo: "What is stored and what is not",
     guarda1: "<b>The cookie never leaves your computer.</b> It is decrypted in memory to extract the token and is not sent anywhere.",
     guarda2: 'The JWT expires in 24 h. If you tick “remember”, it is stored encrypted with DPAPI in <code>%LOCALAPPDATA%\\SteamFamilies\\token.bin</code>; on Linux and macOS, with 600 permissions in <code>~/.local/share/steam-families/</code>.',
@@ -4219,11 +4267,13 @@ const TEXTOS = {
     faltaToken: "Open the Steam client and sign in, or paste a token by hand. Then press Update.",
     tokenCaducadoAviso: "The stored session has expired and the Steam client has no fresh one. Open Steam and sign in.",
     tokenInvalidoAviso: "The stored token cannot be read. Open the Steam client and sign in, or paste a new one.",
-    tokenCaducaPronto: "The session expires soon: %n% h left. While the client stays open, it renews itself.",
-    tokenCaducaMenos: "The session expires in less than an hour. While the client stays open, it renews itself.",
+    tokenBloqueadoAviso: "Steam keeps its cookie file locked while it is open. Close it for a moment and the app will read it, or paste the token by hand below.",
+    tokenCaducaPronto: "The session expires soon: %n% h left. When Steam closes, the app renews it by itself.",
+    tokenCaducaMenos: "The session expires in less than an hour. When Steam closes, the app renews it by itself.",
     caducoEl: "Expired on",
     tokenCaducadoEstado: "Session expired. Open the Steam client and sign in.",
     tokenInvalidoEstado: "The stored token is not valid. Open the Steam client or paste a new one.",
+    tokenBloqueadoEstado: "Token missing: Steam locks its file while it is open.",
     guardadoActualizando: "Updating with the Steam session…",
     consultando: "Asking Steam. The first time takes a few seconds longer while it looks up member names…",
     listoGuardado: "Done. Steam session valid until",
@@ -4277,6 +4327,7 @@ let ULTIMA_FECHA = null;
 let OCUPADO = false;
 let VISIBLE = false;
 let HAY_TOKEN = false;
+let BLOQUEADO = false;
 let ESTADO = {clave: "", extra: "", texto: "", error: false};
 
 function pintaEstado() {
@@ -4295,14 +4346,16 @@ function ponError(texto) {
 
 function muestraAvisoToken(estado) {
   const caja = $("avisoToken");
-  if (!estado || !estado.guardado ||
-      (!estado.caducado && estado.motivo !== "pronto")) {
+  if (!estado || (!estado.bloqueado && !estado.guardado) ||
+      (!estado.bloqueado && !estado.caducado && estado.motivo !== "pronto")) {
     caja.hidden = true;
     $("avisoTokenTexto").textContent = "";
     return;
   }
   caja.hidden = false;
-  if (estado.caducado) {
+  if (estado.bloqueado) {
+    $("avisoTokenTexto").textContent = T("tokenBloqueadoAviso");
+  } else if (estado.caducado) {
     const clave = estado.motivo === "invalido" ? "tokenInvalidoAviso" : "tokenCaducadoAviso";
     const fecha = estado.caduca ? " " + T("caducoEl") + " " + estado.caduca + "." : "";
     $("avisoTokenTexto").textContent = T(clave) + fecha;
@@ -4528,6 +4581,11 @@ async function lanzar(auto) {
           motivo: d.codigo === "token_invalido" ? "invalido" : "caducado"
         });
         abreManual();
+      } else if (d.codigo === "token_bloqueado") {
+        HAY_TOKEN = false;
+        BLOQUEADO = true;
+        muestraAvisoToken({bloqueado: true});
+        abreManual();
       } else if (d.codigo === "token_ausente") {
         abreManual();
       }
@@ -4540,6 +4598,7 @@ async function lanzar(auto) {
       HAY_TOKEN = true;
     }
     if (d.token) muestraAvisoToken(d.token);
+    BLOQUEADO = !!(d.token && d.token.bloqueado);
     if (d.caduca) {
       ponEstado($("recordar").checked ? "listoGuardado" : "listoValido", d.caduca + ".");
     } else {
@@ -4585,7 +4644,12 @@ async function arranque() {
     const r = await fetch("/api/token");
     const d = await r.json();
     muestraAvisoToken(d);
-    if (d && d.guardado && d.caducado) {
+    BLOQUEADO = !!(d && d.bloqueado);
+    if (d && d.bloqueado) {
+      HAY_TOKEN = false;
+      ponEstado("tokenBloqueadoEstado");
+      abreManual();
+    } else if (d && d.guardado && d.caducado) {
       HAY_TOKEN = false;
       ponEstado(d.motivo === "invalido" ? "tokenInvalidoEstado" : "tokenCaducadoEstado");
       abreManual();
@@ -4623,6 +4687,14 @@ async function vigilaToken() {
     const r = await fetch("/api/token");
     const d = await r.json();
     muestraAvisoToken(d);
+    const antes = BLOQUEADO;
+    BLOQUEADO = !!(d && d.bloqueado);
+    if (antes && !BLOQUEADO && d && d.guardado && !d.caducado) {
+      // Steam se ha cerrado y su token ya se puede leer: se actualiza sola.
+      HAY_TOKEN = true;
+      await lanzar(true);
+      return;
+    }
     if (HAY_TOKEN && d && d.guardado && d.caducado) {
       HAY_TOKEN = false;
       ponEstado(d.motivo === "invalido" ? "tokenInvalidoEstado" : "tokenCaducadoEstado");
@@ -4643,23 +4715,29 @@ arranque();
 
 def main(argv=None):
     p = argparse.ArgumentParser(
-        description="Exporta la biblioteca familiar de Steam y detecta novedades.")
-    p.add_argument("--datos", default=".", help="carpeta de datos (por defecto, la actual)")
+        description="Export the Steam family library and detect what is new.")
+    p.add_argument("--datos", default=".",
+                   help="data folder (the current one by default)")
     p.add_argument("--token", default="",
                    help="Steam session token; otherwise it is read from the Steam client")
-    p.add_argument("--api-key", default="", help="API key opcional de Steam para los nombres")
-    p.add_argument("--exportar", action="store_true", help="exporta sin abrir la interfaz")
-    p.add_argument("--panel", action="store_true", help="solo regenera el panel")
-    p.add_argument("--include-free", action="store_true", help="incluye free-to-play")
-    p.add_argument("--include-non-games", action="store_true", help="incluye herramientas y demos")
-    p.add_argument("--sin-nombres", action="store_true", help="no consulta los alias")
-    p.add_argument("--sin-historial", action="store_true", help="no toca snapshot ni novedades")
-    p.add_argument("--sin-precios", action="store_true", help="no consulta la tienda")
-    p.add_argument("--puerto", type=int, default=8087, help="puerto de la interfaz")
+    p.add_argument("--api-key", default="",
+                   help="optional Steam API key for member names")
+    p.add_argument("--exportar", action="store_true",
+                   help="export without opening the interface")
+    p.add_argument("--panel", action="store_true", help="only regenerate the dashboard")
+    p.add_argument("--include-free", action="store_true", help="include free-to-play games")
+    p.add_argument("--include-non-games", action="store_true",
+                   help="include tools and demos")
+    p.add_argument("--sin-nombres", action="store_true",
+                   help="do not look up member aliases")
+    p.add_argument("--sin-historial", action="store_true",
+                   help="do not touch the snapshot or the changelog")
+    p.add_argument("--sin-precios", action="store_true", help="do not query the store")
+    p.add_argument("--puerto", type=int, default=8087, help="port for the interface")
     p.add_argument("--cada", type=float, default=None,
-                   help="horas entre actualizaciones automáticas (0 lo desactiva; "
-                        "por defecto, lo guardado o 6)")
-    p.add_argument("--sin-navegador", action="store_true", help="no abre el navegador")
+                   help="hours between automatic updates (0 disables it; "
+                        "the saved value or 6 by default)")
+    p.add_argument("--sin-navegador", action="store_true", help="do not open the browser")
     p.add_argument("--version", action="version", version=f"Steam Families {VERSION}")
     args = p.parse_args(argv)
 
@@ -4683,7 +4761,8 @@ def main(argv=None):
             return 1
         finally:
             liberar_datos(candado)
-        print(f"panel con {resumen['juegos']} juegos y {resumen['prestados']} prestados")
+        print(tr(f"panel con {resumen['juegos']} juegos y {resumen['prestados']} prestados",
+                 f"dashboard with {resumen['juegos']} games and {resumen['prestados']} borrowed"))
         return 0
 
     token = normaliza_token(args.token or os.environ.get("STEAM_WEBAPI_TOKEN", ""))
@@ -4691,8 +4770,16 @@ def main(argv=None):
         if not token:
             token = token_del_cliente() or ""
         if not token:
-            print("error: no token. Open the Steam client and sign in, or pass --token.",
-                  file=sys.stderr)
+            if _cookies_bloqueadas():
+                print(tr("error: Steam tiene bloqueado su fichero de cookies mientras está abierto. "
+                         "Ciérralo un momento o pasa --token.",
+                         "error: Steam locks its cookie file while it is open. "
+                         "Close it for a moment or pass --token."), file=sys.stderr)
+            else:
+                print(tr("error: no hay token. Abre el cliente de Steam y entra en tu cuenta, "
+                         "o pasa --token.",
+                         "error: no token. Open the Steam client and sign in, or pass --token."),
+                      file=sys.stderr)
             return 1
         candado = None
         try:
@@ -4710,16 +4797,21 @@ def main(argv=None):
             return 1
         finally:
             liberar_datos(candado)
-        print(f"grupo {resumen['grupo']['nombre']} ({resumen['grupo']['miembros']} miembros)")
-        print(f"{resumen['juegos']} juegos | {resumen['juegos'] - resumen['prestados']} tuyos | "
-              f"{resumen['prestados']} prestados")
+        print(tr(f"grupo {resumen['grupo']['nombre']} ({resumen['grupo']['miembros']} miembros)",
+                 f"group {resumen['grupo']['nombre']} ({resumen['grupo']['miembros']} members)"))
+        tuyos = resumen["juegos"] - resumen["prestados"]
+        print(tr(f"{resumen['juegos']} juegos | {tuyos} tuyos | {resumen['prestados']} prestados",
+                 f"{resumen['juegos']} games | {tuyos} owned | {resumen['prestados']} borrowed"))
         if resumen["primera"]:
-            print("primera ejecución: guardado el retrato inicial, sin novedades")
+            print(tr("primera ejecución: guardado el retrato inicial, sin novedades",
+                     "first run: baseline saved, nothing new yet"))
         else:
             nuevos = sum(1 for e in resumen["eventos"] if e["evento"] == "nuevo")
             fuera = sum(1 for e in resumen["eventos"] if e["evento"] == "fuera")
-            print(f"novedades: {nuevos} nuevos, {fuera} fuera")
-        print(f"panel con {panel['juegos']} juegos")
+            print(tr(f"novedades: {nuevos} nuevos, {fuera} fuera",
+                     f"changes: {nuevos} new, {fuera} gone"))
+        print(tr(f"panel con {panel['juegos']} juegos",
+                 f"dashboard with {panel['juegos']} games"))
         return 0
 
     return interfaz(args)
@@ -4738,8 +4830,10 @@ def interfaz(args):
         except OSError:
             continue
     if servidor is None:
-        print(f"No he encontrado un puerto libre entre {args.puerto} y {args.puerto + 11}. "
-              "Cierra la otra ventana de Steam Families.", file=sys.stderr)
+        print(tr(f"No he encontrado un puerto libre entre {args.puerto} y {args.puerto + 11}. "
+                 "Cierra la otra ventana de Steam Families.",
+                 f"No free port between {args.puerto} and {args.puerto + 11}. "
+                 "Close the other Steam Families window."), file=sys.stderr)
         liberar_datos(candado)
         return 1
 
@@ -4753,9 +4847,10 @@ def interfaz(args):
                      args=(datos, lambda: Handler.cada * 3600),
                      daemon=True).start()
     url = f"http://127.0.0.1:{servidor.server_address[1]}/"
-    print(f"Datos: {datos}")
-    print(f"Interfaz: {url}")
-    print("Cierra esta ventana (o pulsa Detener en la página) para terminar.")
+    print(tr(f"Datos: {datos}", f"Data: {datos}"))
+    print(tr(f"Interfaz: {url}", f"Interface: {url}"))
+    print(tr("Cierra esta ventana (o pulsa Detener en la página) para terminar.",
+             "Close this window (or press Stop on the page) to finish."))
     if not args.sin_navegador:
         def abrir():
             try:
@@ -4768,7 +4863,8 @@ def interfaz(args):
     except KeyboardInterrupt:
         pass
     except OSError as e:
-        print(f"El servidor se ha parado: {e}", file=sys.stderr)
+        print(tr(f"El servidor se ha parado: {e}",
+                 f"The server has stopped: {e}"), file=sys.stderr)
         return 1
     finally:
         servidor.server_close()

@@ -43,12 +43,15 @@ class PruebaCli(unittest.TestCase):
         sfl.TIENDA = base
         cls.cliente_original = sfl.token_del_cliente
         sfl.token_del_cliente = lambda: None
+        cls.bloqueo_original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: False
 
     @classmethod
     def tearDownClass(cls):
         para(cls.servidor, cls.hilo)
         sfl.API, sfl.COMUNIDAD, sfl.TIENDA = cls.originales
         sfl.token_del_cliente = cls.cliente_original
+        sfl._cookies_bloqueadas = cls.bloqueo_original
 
     def ejecuta(self, args):
         salida = io.StringIO()
@@ -67,7 +70,7 @@ class PruebaCli(unittest.TestCase):
             codigo, texto = self.ejecuta(["--panel", "--datos", str(d)])
             self.assertEqual(codigo, 0)
             self.assertTrue((d / "panel.html").exists())
-            self.assertIn("panel con 1 juegos", texto)
+            self.assertIn("dashboard with 1 games", texto)
 
     def test_segunda_instancia(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,7 +97,7 @@ class PruebaCli(unittest.TestCase):
             codigo, texto = self.ejecuta(["--exportar", "--token", token_falso(),
                                           "--datos", tmp, "--sin-precios"])
             self.assertEqual(codigo, 0)
-            self.assertIn("3 juegos", texto)
+            self.assertIn("3 games", texto)
             self.assertTrue((pathlib.Path(tmp) / "library.csv").exists())
             self.assertTrue((pathlib.Path(tmp) / "snapshot.json").exists())
 

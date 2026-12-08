@@ -1,5 +1,15 @@
 # Cambios
 
+## 3.2.1 — 2026-12-08
+
+- Con Steam abierto, el cliente bloquea su fichero de cookies y nadie más
+  puede leerlo. La app lo detecta, lo explica y lo reintenta cada minuto: en
+  cuanto se cierra Steam, lee el token, lo guarda y actualiza sola. Si no hay
+  token, el campo de pegado se abre solo.
+- La consola y `--help` salen en inglés por defecto, como la interfaz.
+- Sin cambios en los datos generados.
+- 170 pruebas comunes, 59 de navegador y 11 de plataforma.
+
 ## 3.2.0 — 2026-12-08
 
 - El token se lee solo de la sesión del cliente de Steam en Windows: el

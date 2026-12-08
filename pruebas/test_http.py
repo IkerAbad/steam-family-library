@@ -62,6 +62,8 @@ class PruebaHttp(unittest.TestCase):
         sfl.ruta_token = lambda: cls.datos / "token.bin"
         cls.cliente_original = sfl.token_del_cliente
         sfl.token_del_cliente = lambda: None
+        cls.bloqueo_original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: False
 
         sfl.Handler.datos = cls.datos
         cls.servidor = sfl.Servidor(("127.0.0.1", 0), sfl.Handler)
@@ -78,6 +80,7 @@ class PruebaHttp(unittest.TestCase):
         sfl.Handler.datos = pathlib.Path(".")
         sfl.ruta_token = cls.ruta_original
         sfl.token_del_cliente = cls.cliente_original
+        sfl._cookies_bloqueadas = cls.bloqueo_original
         cls.tmp.cleanup()
 
     def get(self, ruta):
