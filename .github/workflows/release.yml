@@ -82,7 +82,7 @@ jobs:
               "Steam Families\r\n\r\n"
               "1. Descomprime este ZIP en una carpeta.\r\n"
               "2. Haz doble clic en iniciar.cmd.\r\n"
-              "3. Pega el token de Steam en la pagina que se abre.\r\n\r\n"
+              "3. Abre el cliente de Steam y entra en tu cuenta: la app lee el token de ahi.\r\n\r\n"
               "Los datos se guardan en la carpeta datos.\r\n"
           )
           with zipfile.ZipFile("dist/steam-families.zip", "w", zipfile.ZIP_DEFLATED) as z:

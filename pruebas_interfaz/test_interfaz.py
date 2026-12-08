@@ -89,6 +89,8 @@ class PruebaInterfaz(unittest.TestCase):
 
         cls.ruta_original = sfl.ruta_token
         sfl.ruta_token = lambda: cls.datos / "token.bin"
+        cls.cliente_original = sfl.token_del_cliente
+        sfl.token_del_cliente = lambda: None
 
         sfl.Handler.datos = cls.datos
         cls.cada_original = sfl.Handler.cada
@@ -109,6 +111,7 @@ class PruebaInterfaz(unittest.TestCase):
         sfl.Handler.datos = pathlib.Path(".")
         sfl.Handler.cada = cls.cada_original
         sfl.ruta_token = cls.ruta_original
+        sfl.token_del_cliente = cls.cliente_original
         cls.tmp.cleanup()
 
     def pagina(self, ruta="/"):
@@ -976,11 +979,9 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertTrue(pagina.is_visible("#avisoToken"))
             aviso = pagina.inner_text("#avisoToken")
             self.assertIn("caducado", aviso)
-            self.assertIn("Renovar token", aviso)
-            self.assertEqual(
-                pagina.get_attribute("#renovarToken", "href"),
-                "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig")
-            self.assertIn("caducado", pagina.inner_text("#estado"))
+            self.assertIn("cliente de Steam", aviso)
+            self.assertIn("caducada", pagina.inner_text("#estado"))
+            self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
             self.assertEqual(pagina.evaluate("document.activeElement.id"), "token")
         finally:
             sfl.olvidar_token()
@@ -995,10 +996,7 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertIn("caducado", pagina.inner_text("#tokenAviso"))
             enlaces = pagina.eval_on_selector_all(
                 "#tokenAviso a", "as => as.map(a => a.getAttribute('href'))")
-            self.assertIn("/", enlaces)
-            self.assertIn(
-                "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig",
-                enlaces)
+            self.assertEqual(enlaces, ["/"])
         finally:
             sfl.olvidar_token()
 

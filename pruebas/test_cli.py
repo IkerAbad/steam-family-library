@@ -41,11 +41,14 @@ class PruebaCli(unittest.TestCase):
         sfl.API = base
         sfl.COMUNIDAD = base
         sfl.TIENDA = base
+        cls.cliente_original = sfl.token_del_cliente
+        sfl.token_del_cliente = lambda: None
 
     @classmethod
     def tearDownClass(cls):
         para(cls.servidor, cls.hilo)
         sfl.API, sfl.COMUNIDAD, sfl.TIENDA = cls.originales
+        sfl.token_del_cliente = cls.cliente_original
 
     def ejecuta(self, args):
         salida = io.StringIO()
@@ -84,7 +87,7 @@ class PruebaCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             codigo, texto = self.ejecuta(["--exportar", "--datos", tmp])
             self.assertEqual(codigo, 1)
-            self.assertIn("falta el token", texto)
+            self.assertIn("no token", texto)
 
     def test_exportar(self):
         with tempfile.TemporaryDirectory() as tmp:

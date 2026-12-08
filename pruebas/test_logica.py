@@ -83,6 +83,15 @@ class PruebaToken(unittest.TestCase):
     def test_json_roto_no_revienta(self):
         self.assertEqual(sfl.normaliza_token('{"roto":'), '{"roto":')
 
+    def test_cookie_entera(self):
+        self.assertEqual(
+            sfl.normaliza_token("76561198000000000||abc.def.ghi"), "abc.def.ghi")
+
+    def test_cabecera_de_la_cookie(self):
+        self.assertEqual(
+            sfl.normaliza_token("steamLoginSecure=76561198000000000||abc.def.ghi; ruta=/"),
+            "abc.def.ghi")
+
     def test_firma_cortada(self):
         with self.assertRaises(SystemExit):
             sfl.steamid_del_token("x.eyJleHAiOjIwMDAwMDAwMDB9.abc")
@@ -439,8 +448,9 @@ class PruebaActualizacion(unittest.TestCase):
                 def falso(*args, **kwargs):
                     llamadas.append(1)
 
-                with self.assertRaises(RuntimeError):
-                    sfl.actualizacion_periodica(tmp, 10, dormir=dormir, ejecutar_fn=falso)
+                with mock.patch.object(sfl, "token_del_cliente", return_value=None):
+                    with self.assertRaises(RuntimeError):
+                        sfl.actualizacion_periodica(tmp, 10, dormir=dormir, ejecutar_fn=falso)
                 self.assertEqual(llamadas, [])
             finally:
                 sfl.ruta_token = ruta
@@ -592,7 +602,8 @@ class PruebaRedSinConexion(unittest.TestCase):
             sfl.ruta_token = lambda: pathlib.Path(tmp) / "token.bin"
             try:
                 (pathlib.Path(tmp) / "token.bin").write_bytes(b"basura")
-                self.assertIsNone(sfl.leer_token())
+                with mock.patch.object(sfl, "token_del_cliente", return_value=None):
+                    self.assertIsNone(sfl.leer_token())
             finally:
                 sfl.ruta_token = ruta
 
@@ -762,6 +773,55 @@ class PruebaClaveGuardada(unittest.TestCase):
                 self.assertTrue((pathlib.Path(tmp) / "apikey.bin").exists())
                 sfl.olvidar_clave()
                 self.assertIsNone(sfl.leer_clave())
+            finally:
+                sfl.ruta_token = original
+
+
+class PruebaTokenDelClienteEstado(unittest.TestCase):
+    def jwt(self, exp=2000000000):
+        carga = base64.urlsafe_b64encode(
+            json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+        return "x." + carga + "." + "a" * 43
+
+    def test_estado_usa_el_guardado_si_vale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = sfl.ruta_token
+            sfl.ruta_token = lambda: pathlib.Path(tmp) / "token.bin"
+            try:
+                sfl.guardar_token(self.jwt())
+                with mock.patch.object(sfl, "token_del_cliente") as cliente:
+                    estado = sfl.estado_token()
+                cliente.assert_not_called()
+                self.assertEqual(estado["origen"], "guardado")
+                self.assertEqual(estado["motivo"], "ok")
+            finally:
+                sfl.ruta_token = original
+
+    def test_estado_usa_el_cliente_si_el_guardado_caduco(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = sfl.ruta_token
+            sfl.ruta_token = lambda: pathlib.Path(tmp) / "token.bin"
+            try:
+                sfl.guardar_token(self.jwt(1000000000))
+                with mock.patch.object(sfl, "token_del_cliente",
+                                       return_value=self.jwt()):
+                    estado = sfl.estado_token()
+                self.assertTrue(estado["guardado"])
+                self.assertFalse(estado["caducado"])
+                self.assertEqual(estado["origen"], "cliente")
+            finally:
+                sfl.ruta_token = original
+
+    def test_leer_token_usa_el_cliente_sin_guardarlo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = sfl.ruta_token
+            ruta = pathlib.Path(tmp) / "token.bin"
+            sfl.ruta_token = lambda: ruta
+            try:
+                tok = self.jwt()
+                with mock.patch.object(sfl, "token_del_cliente", return_value=tok):
+                    self.assertEqual(sfl.leer_token(), tok)
+                self.assertFalse(ruta.exists())
             finally:
                 sfl.ruta_token = original
 

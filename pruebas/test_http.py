@@ -60,6 +60,8 @@ class PruebaHttp(unittest.TestCase):
         # ruta de token aislada: no toca la del usuario
         cls.ruta_original = sfl.ruta_token
         sfl.ruta_token = lambda: cls.datos / "token.bin"
+        cls.cliente_original = sfl.token_del_cliente
+        sfl.token_del_cliente = lambda: None
 
         sfl.Handler.datos = cls.datos
         cls.servidor = sfl.Servidor(("127.0.0.1", 0), sfl.Handler)
@@ -75,6 +77,7 @@ class PruebaHttp(unittest.TestCase):
         cls.hilo.join(timeout=5)
         sfl.Handler.datos = pathlib.Path(".")
         sfl.ruta_token = cls.ruta_original
+        sfl.token_del_cliente = cls.cliente_original
         cls.tmp.cleanup()
 
     def get(self, ruta):
@@ -223,6 +226,28 @@ class PruebaHttp(unittest.TestCase):
             sfl.olvidar_token()
         self.assertEqual(codigo, 200)
         self.assertEqual(vistos, [tok])
+
+    def test_usa_el_token_del_cliente_si_no_hay_guardado(self):
+        tok = token_falso()
+        with mock.patch.object(sfl, "token_del_cliente", return_value=tok):
+            vistos = []
+            original = sfl.ejecutar
+            sfl.ejecutar = lambda datos, token, api_key="", **k: (
+                vistos.append(token) or (True, "ok"))
+            try:
+                codigo, _ = self.post("/api/actualizar", {"guardar": False})
+            finally:
+                sfl.ejecutar = original
+                sfl.olvidar_token()
+        self.assertEqual(codigo, 200)
+        self.assertEqual(vistos, [tok])
+
+    def test_estado_dice_si_el_token_viene_del_cliente(self):
+        with mock.patch.object(sfl, "token_del_cliente", return_value=token_falso()):
+            datos = json.loads(self.get("/api/token")[1])
+        self.assertTrue(datos["guardado"])
+        self.assertFalse(datos["caducado"])
+        self.assertEqual(datos["origen"], "cliente")
 
     def test_panel_inexistente(self):
         self.assertEqual(self.get("/panel.html")[0], 404)

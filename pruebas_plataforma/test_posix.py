@@ -24,6 +24,9 @@ def jwt(exp):
 
 
 class PruebaPosix(unittest.TestCase):
+    def test_no_lee_el_cliente_fuera_de_windows(self):
+        self.assertIsNone(sfl.token_del_cliente())
+
     def test_guardar_en_linux(self):
         with tempfile.TemporaryDirectory() as tmp:
             original = sfl.ruta_token

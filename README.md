@@ -20,19 +20,21 @@ Si prefieres instalarlo como paquete de Python: `pip install steam-families-libr
 
 1. Instala [Python 3.8 o superior](https://www.python.org/downloads/). En Windows, marca «Add python.exe to PATH».
 2. Windows: doble clic en `iniciar.cmd`. Linux o macOS: `./iniciar.sh`. Los datos se guardan en la subcarpeta `datos/`.
-3. Se abre una página en `127.0.0.1`. Pega el token la primera vez; a partir de ahí se guarda cifrado y la app se actualiza sola hasta que caduque. Con la ventana abierta repite cada 6 horas (`--cada`).
+3. Se abre una página en `127.0.0.1`. Si el cliente de Steam está abierto con tu sesión, la app lee el token de ahí y se actualiza sola; si no lo encuentra, puedes pegarlo a mano. Con la ventana abierta repite cada 6 horas (`--cada`).
 
 Solo puede haber una ventana usando la misma carpeta de datos. Si abres otra, avisa y se cierra.
 
 ### El token
 
-El token es un JWT que Steam caduca cada 24 horas. La app lo comprueba al arrancar y cada minuto: si ha caducado (o le queda menos de una hora), enseña el motivo y un enlace **Renovar token** a la página oficial, enfoca el campo y no intenta actualizar hasta que pegues uno nuevo. El token caducado no se borra en silencio: queda marcado para que sepas qué pasó.
+El token es un JWT que Steam caduca cada 24 horas. En Windows, la app lo lee de la sesión del cliente de Steam: el navegador interno guarda la cookie `steamLoginSecure` como `<steamid>||<jwt>` y el programa descifra esa cookie en tu equipo con la clave de Windows (DPAPI y AES-256-GCM). Mientras el cliente siga abierto, el token se renueva solo.
 
-1. Abre `https://store.steampowered.com/pointssummary/ajaxgetasyncconfig` con la sesión de Steam iniciada.
-2. Copia el valor de `webapi_token`. Vale el token suelto o el JSON entero.
-3. Pégalo en la interfaz.
+Si la app no encuentra el cliente, o si usas Linux o macOS, se pega a mano:
 
-En la propia página hay un marcador **Copiar token** que lo deja en el portapapeles de un clic, y un botón **Pegar**.
+1. Abre la tienda de Steam en el navegador con la sesión iniciada, pulsa F12 y ve a **Application → Cookies → store.steampowered.com**.
+2. Copia el valor de `steamLoginSecure` entero. Vale tal cual, con el SteamID y el `||` delante; también vale solo la parte del JWT.
+3. Pégalo en la interfaz, en **Pegar el token a mano**.
+
+Al arrancar y cada minuto la app comprueba la caducidad: si ha caducado (o le queda menos de una hora), enseña el motivo, enfoca el campo y no intenta actualizar hasta que haya un token nuevo. El token caducado no se borra en silencio: queda marcado para que sepas qué pasó.
 
 ## Qué genera
 
@@ -61,8 +63,8 @@ Los CSV van en UTF-8 con BOM para que Excel respete los acentos.
 
 ## Seguridad
 
-- **Ninguna cookie.** No lee, no pide y no guarda cookies de Steam.
-- El token se guarda cifrado con DPAPI en `%LOCALAPPDATA%\SteamFamilies\token.bin`. Solo tu usuario de Windows puede descifrarlo y caduca solo en 24 h. Hay un enlace **olvidar**.
+- **La cookie no sale de tu equipo.** Se descifra en memoria para sacar el token y no se envía a ningún sitio. No se guarda la cookie.
+- El token se guarda, si la casilla **recordar** está marcada (viene marcada), cifrado con DPAPI en `%LOCALAPPDATA%\SteamFamilies\token.bin`. Solo tu usuario de Windows puede descifrarlo y caduca solo en 24 h. Hay un enlace **olvidar**.
 - La API key, si la pegas, se guarda igual en `apikey.bin`, en la misma carpeta. **olvidar** borra los dos.
 - El token y la API key **no se envían a la página**: el servidor los usa y la interfaz solo sabe si están guardados.
 - Nada sale de tu equipo: las únicas conexiones son a `api.steampowered.com` y `steamcommunity.com`.
@@ -77,7 +79,7 @@ python steam_families.py --exportar --token X --datos datos # exporta sin interf
 python steam_families.py --panel --datos datos      # solo regenera el panel
 ```
 
-Opciones: `--datos`, `--api-key`, `--include-free`, `--include-non-games`, `--sin-nombres`, `--sin-historial`, `--sin-precios`, `--puerto`, `--cada`, `--sin-navegador`, `--version`. `--cada` acepta horas (0 desactiva) y, si se omite, se usa el valor guardado desde el panel o 6.
+`--token` es opcional: si no se pasa, se usa la sesión del cliente de Steam. Opciones: `--datos`, `--api-key`, `--include-free`, `--include-non-games`, `--sin-nombres`, `--sin-historial`, `--sin-precios`, `--puerto`, `--cada`, `--sin-navegador`, `--version`. `--cada` acepta horas (0 desactiva) y, si se omite, se usa el valor guardado desde el panel o 6.
 
 ## Ejecutable
 
@@ -85,7 +87,7 @@ Si no quieres instalar Python, `python empaquetar.py` genera un ejecutable de un
 
 ## Cómo funciona
 
-1. El token es un JWT firmado por Steam; su campo `sub` es tu SteamID64 y `exp` la caducidad.
+1. El token es un JWT firmado por Steam; su campo `sub` es tu SteamID64 y `exp` la caducidad. En Windows sale de la cookie `steamLoginSecure` del cliente de Steam, descifrada con DPAPI y AES-256-GCM.
 2. `IFamilyGroupsService/GetFamilyGroupForUser` devuelve el grupo y sus miembros.
 3. `IFamilyGroupsService/GetSharedLibraryApps` con `include_own=true` devuelve todas las apps con `owner_steamids`, `exclude_reason` y `rt_playtime`.
 4. Si tu SteamID está entre los dueños, el juego es `own`; si no, `family`.
@@ -97,7 +99,7 @@ Los tres endpoints de familia están sin documentar: funcionan hoy y pueden camb
 
 ## Límites
 
-- El token caduca cada 24 horas. Sin guardar una cookie de sesión no hay forma de renovarlo solo, y guardar cookies queda descartado.
+- El token caduca cada 24 horas. En Windows se renueva solo mientras el cliente de Steam está abierto; en Linux y macOS hay que pegar uno nuevo. Guardar la cookie para leerla después queda descartado.
 - Los free-to-play cuentan como biblioteca: un juego gratis reclamado también sale como novedad.
 - «Comprado», «key» y «regalo» no se distinguen: el endpoint solo dice que alguien lo tiene.
 - `rt_time_acquired` se usa como fecha de adquisición porque cuadra con compras reales, pero Valve no documenta su significado exacto.
@@ -106,11 +108,12 @@ Los tres endpoints de familia están sin documentar: funcionan hoy y pueden camb
 
 ## Problemas
 
-- **401 al actualizar**: el token ha caducado o se copió cortado. Abre la página del token con la sesión iniciada, usa el marcador **Copiar token** y pulsa **Pegar**. Si sigue, cierra sesión en Steam, entra de nuevo y saca otro.
+- **401 al actualizar**: el token ha caducado o se copió cortado. Abre el cliente de Steam y entra en tu cuenta; si lo pegaste a mano, copia `steamLoginSecure` entero. Si sigue, cierra sesión en Steam, entra de nuevo y saca otro.
 - **«Miembro 1», «Miembro 2»**: Steam ha frenado las consultas de nombres. Vuelve a actualizar o pega una API key gratuita; los nombres se guardan.
 - **«Ya hay otra ventana…»**: otra instancia está usando `datos/`. Ciérrala o pulsa **Detener la interfaz**.
 - **No encuentro Python**: instala Python 3.8 o superior con «Add python.exe to PATH»; en Windows también vale `py -3`.
-- **No se actualiza sola**: el token caduca a las 24 h; pega uno nuevo.
+- **No se actualiza sola**: el token caduca a las 24 h y el cliente de Steam no tiene uno nuevo; entra en Steam o pega uno a mano.
+- **No lee el token del cliente**: solo funciona en Windows. Comprueba que Steam está abierto y con la sesión iniciada; si instalaste Steam en otra ruta, pega el token a mano.
 
 ## Desarrollo
 
@@ -121,7 +124,7 @@ python -m unittest discover -s pruebas_plataforma -p "test_windows.py" -v  # Win
 python -m unittest discover -s pruebas_plataforma -p "test_posix.py" -v    # Linux y macOS
 ```
 
-162 pruebas comunes, 58 de navegador y 4 de plataforma (3 de Windows y 1 de POSIX). Ninguna se salta: la suite común no lleva pruebas de plataforma ni de navegador; la de interfaz se ejecuta en el workflow **Interfaz** con Chromium instalado, y cada workflow de sistema ejecuta su módulo de plataforma. Son las 173 pruebas que ya había, sin borrar ninguna, más las nuevas de errores, empaquetado y renovación del token. Ninguna prueba toca la red real: `pruebas/falso.py` imita la API de Steam y la interfaz levanta un servidor local. La cobertura se publica como `htmlcov` y `coverage.xml`: 93 % de `steam_families.py`, 96 % de `empaquetar.py` y 96 % de `notas_release.py`; el CI falla por debajo del 90 %.
+169 pruebas comunes, 58 de navegador y 11 de plataforma (9 de Windows y 2 de POSIX). Ninguna se salta: la suite común no lleva pruebas de plataforma ni de navegador; la de interfaz se ejecuta en el workflow **Interfaz** con Chromium instalado, y cada workflow de sistema ejecuta su módulo de plataforma. Ninguna prueba toca la red real ni la caché real de Steam: `pruebas/falso.py` imita la API de Steam, la caché de cookies se fabrica en un directorio temporal y la interfaz levanta un servidor local. La cobertura se publica como `htmlcov` y `coverage.xml`: 93 % de `steam_families.py`, 96 % de `empaquetar.py` y 96 % de `notas_release.py`; el CI falla por debajo del 90 %.
 
 ## Créditos
 
@@ -145,19 +148,21 @@ If you prefer to install it as a Python package: `pip install steam-families-lib
 
 1. Install [Python 3.8 or higher](https://www.python.org/downloads/). On Windows, tick "Add python.exe to PATH".
 2. Windows: double-click `iniciar.cmd`. Linux or macOS: `./iniciar.sh`. Data is stored in the `datos/` subfolder.
-3. A page opens on `127.0.0.1`. Paste the token the first time; from then on it is stored encrypted and the app updates itself until it expires. While the window is open it repeats every 6 hours (`--cada`).
+3. A page opens on `127.0.0.1`. If the Steam client is open with your session, the app reads the token from it and updates itself; if it cannot find one, you can paste it by hand. While the window is open it repeats every 6 hours (`--cada`).
 
 Only one window can use the same data folder. If you open another one, it warns and closes.
 
 ### The token
 
-The token is a JWT that Steam expires every 24 hours. The app checks it on startup and every minute: if it has expired (or less than an hour is left), it shows the reason and a **Renew token** link to the official page, focuses the field and does not try to update until you paste a new one. The expired token is not silently deleted: it stays flagged so you know what happened.
+The token is a JWT that Steam expires every 24 hours. On Windows the app reads it from the Steam client's session: the built-in browser stores the `steamLoginSecure` cookie as `<steamid>||<jwt>`, and the program decrypts that cookie on your computer with the Windows key (DPAPI and AES-256-GCM). While the client stays open, the token is renewed on its own.
 
-1. Open `https://store.steampowered.com/pointssummary/ajaxgetasyncconfig` while signed in to Steam.
-2. Copy the value of `webapi_token`. Either the bare token or the whole JSON works.
-3. Paste it in the interface.
+If the app cannot find the client, or on Linux and macOS, paste it by hand:
 
-The page itself has a **Copiar token** bookmarklet that puts the token on the clipboard in one click, and a **Pegar** (paste) button.
+1. Open the Steam store in your browser while signed in, press F12 and go to **Application → Cookies → store.steampowered.com**.
+2. Copy the whole `steamLoginSecure` value. It works as is, with the SteamID and the `||` in front; the JWT part alone works too.
+3. Paste it in the interface, under **Paste the token by hand**.
+
+On startup and every minute the app checks the expiry: if it has expired (or less than an hour is left), it shows the reason, focuses the field and does not try to update until there is a new token. The expired token is not silently deleted: it stays flagged so you know what happened.
 
 ## What it generates
 
@@ -186,8 +191,8 @@ CSVs are UTF-8 with BOM so Excel respects accents.
 
 ## Security
 
-- **No cookies.** It does not read, ask for or store Steam cookies.
-- The token is stored encrypted with DPAPI in `%LOCALAPPDATA%\SteamFamilies\token.bin`. Only your Windows user can decrypt it, and it expires on its own after 24 h. There is a **olvidar** (forget) link.
+- **The cookie never leaves your computer.** It is decrypted in memory to extract the token and is not sent anywhere. The cookie is not stored.
+- The token is stored, if the **remember** box is ticked (it is by default), encrypted with DPAPI in `%LOCALAPPDATA%\SteamFamilies\token.bin`. Only your Windows user can decrypt it, and it expires on its own after 24 h. There is a **olvidar** (forget) link.
 - The API key, if you paste one, is stored the same way in `apikey.bin`, in the same folder. **olvidar** deletes both.
 - The token and the API key are **never sent to the page**: the server uses them and the interface only knows whether they are stored.
 - Nothing leaves your machine: the only connections are to `api.steampowered.com` and `steamcommunity.com`.
@@ -202,7 +207,7 @@ python steam_families.py --exportar --token X --datos datos # export without the
 python steam_families.py --panel --datos datos      # only regenerate the dashboard
 ```
 
-Options: `--datos`, `--api-key`, `--include-free`, `--include-non-games`, `--sin-nombres`, `--sin-historial`, `--sin-precios`, `--puerto`, `--cada`, `--sin-navegador`, `--version`. `--cada` takes hours (0 disables it) and, when omitted, uses the value saved from the dashboard or 6.
+`--token` is optional: without it, the Steam client session is used. Options: `--datos`, `--api-key`, `--include-free`, `--include-non-games`, `--sin-nombres`, `--sin-historial`, `--sin-precios`, `--puerto`, `--cada`, `--sin-navegador`, `--version`. `--cada` takes hours (0 disables it) and, when omitted, uses the value saved from the dashboard or 6.
 
 ## Executable
 
@@ -210,7 +215,7 @@ If you do not want to install Python, `python empaquetar.py` builds a single-fil
 
 ## How it works
 
-1. The token is a JWT signed by Steam; its `sub` field is your SteamID64 and `exp` the expiry.
+1. The token is a JWT signed by Steam; its `sub` field is your SteamID64 and `exp` the expiry. On Windows it comes from the `steamLoginSecure` cookie of the Steam client, decrypted with DPAPI and AES-256-GCM.
 2. `IFamilyGroupsService/GetFamilyGroupForUser` returns the group and its members.
 3. `IFamilyGroupsService/GetSharedLibraryApps` with `include_own=true` returns all apps with `owner_steamids`, `exclude_reason` and `rt_playtime`.
 4. If your SteamID is among the owners, the game is `own`; otherwise `family`.
@@ -222,7 +227,7 @@ The three family endpoints are undocumented: they work today and may change tomo
 
 ## Limits
 
-- The token expires every 24 hours. Without storing a session cookie there is no way to renew it automatically, and storing cookies is ruled out.
+- The token expires every 24 hours. On Windows it renews itself while the Steam client stays open; on Linux and macOS you have to paste a new one. Storing the cookie to read it later is ruled out.
 - Free-to-play games count as library: a free game that was claimed also shows up as new.
 - "Bought", "key" and "gift" cannot be told apart: the endpoint only says that someone has it.
 - `rt_time_acquired` is used as the acquisition date because it matches real purchases, but Valve does not document what it exactly means.
@@ -231,11 +236,12 @@ The three family endpoints are undocumented: they work today and may change tomo
 
 ## Troubleshooting
 
-- **401 when updating**: the token expired or was copied truncated. Open the token page while signed in, use the **Copiar token** bookmark and press **Pegar** (paste). If it persists, sign out of Steam, sign in again and get a new one.
+- **401 when updating**: the token expired or was copied truncated. Open the Steam client and sign in; if you pasted it by hand, copy the whole `steamLoginSecure` value. If it persists, sign out of Steam, sign in again and get a new one.
 - **"Miembro 1", "Miembro 2"**: Steam is throttling name lookups. Update again or paste a free API key; names are stored.
 - **"Another window..."**: another instance is using `datos/`. Close it or press **Detener la interfaz** (stop).
 - **Python not found**: install Python 3.8+ with "Add python.exe to PATH"; on Windows the `py -3` launcher also works.
-- **It does not update by itself**: the token expires after 24 h; paste a new one.
+- **It does not update by itself**: the token expires after 24 h and the Steam client has no fresh one; sign in to Steam or paste one by hand.
+- **It does not read the client token**: this only works on Windows. Check that Steam is open and signed in; if Steam is installed elsewhere, paste the token by hand.
 
 ## Development
 
@@ -246,7 +252,7 @@ python -m unittest discover -s pruebas_plataforma -p "test_windows.py" -v  # Win
 python -m unittest discover -s pruebas_plataforma -p "test_posix.py" -v    # Linux and macOS
 ```
 
-162 common tests, 58 browser tests and 4 platform tests (3 Windows and 1 POSIX). None is skipped: the common suite has no platform or browser tests, the interface suite runs in the **Interfaz** workflow with Chromium installed, and each OS workflow runs its platform module. These are the 173 tests that already existed, with none removed, plus the new error, packaging and token-renewal tests. No test touches the real network: `pruebas/falso.py` imitates the Steam API and the interface starts a local server. Coverage is published as `htmlcov` and `coverage.xml`: 93 % for `steam_families.py`, 96 % for `empaquetar.py` and 96 % for `notas_release.py`; CI fails below 90 %.
+169 common tests, 58 browser tests and 11 platform tests (9 Windows and 2 POSIX). None is skipped: the common suite has no platform or browser tests, the interface suite runs in the **Interfaz** workflow with Chromium installed, and each OS workflow runs its platform module. No test touches the real network or the real Steam cache: `pruebas/falso.py` imitates the Steam API, the cookie cache is built in a temporary directory and the interface starts a local server. Coverage is published as `htmlcov` and `coverage.xml`: 93 % for `steam_families.py`, 96 % for `empaquetar.py` and 96 % for `notas_release.py`; CI fails below 90 %.
 
 ## Credits
 

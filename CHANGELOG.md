@@ -1,5 +1,23 @@
 # Cambios
 
+## 3.2.0 — 2026-12-08
+
+- El token se lee solo de la sesión del cliente de Steam en Windows: el
+  programa descifra la cookie `steamLoginSecure` del navegador interno
+  (DPAPI + AES-256-GCM, sin dependencias nuevas) y usa el JWT que lleva dentro.
+  Ya no hace falta abrir la página del token ni pegar nada.
+- Se acepta pegado el valor entero de la cookie (`<steamid>||<jwt>`), solo el
+  JWT o el JSON antiguo del endpoint.
+- La interfaz explica de dónde sale el token, quita el marcador «Copiar token»
+  y mueve el pegado manual a un desplegable, solo para Linux, macOS o cuando no
+  se encuentra el cliente. Al olvidar el token, la próxima actualización vuelve
+  a leerlo de Steam.
+- Se elimina el enlace «Renovar token» a `pointssummary/ajaxgetasyncconfig`:
+  ese endpoint ya no devuelve JSON.
+- El token solo se guarda cifrado si la casilla «recordar» está marcada.
+- 169 pruebas comunes, 58 de navegador y 11 de plataforma; la caché de Steam se
+  fabrica en un directorio temporal en las pruebas.
+
 ## 3.1.2 — 2026-11-25
 
 - La interfaz y los mensajes salen en inglés por defecto. El español sigue
