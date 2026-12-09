@@ -42,7 +42,7 @@ from pathlib import Path
 API = "https://api.steampowered.com"
 COMUNIDAD = "https://steamcommunity.com"
 TIENDA = "https://store.steampowered.com"
-VERSION = "3.2.3"
+VERSION = "3.2.4"
 UA = f"steam-family-library/{VERSION}"
 EXCLUDE_REASONS = {
     0: "",
@@ -3954,13 +3954,21 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     codigo = "token_caducado" if caducado else "token_ausente"
-                    error = tr(
-                        "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta, o pega un token a mano",
-                        "the stored session has expired and the Steam client has no fresh one. Open Steam and sign in, or paste a token by hand",
-                    ) if caducado else tr(
-                        "no hay token: abre el cliente de Steam y entra en tu cuenta, o pega uno a mano",
-                        "there is no token: open the Steam client and sign in, or paste one by hand",
-                    )
+                    if os.name != "nt":
+                        error = tr(
+                            "no hay token: pégalo a mano. En este sistema no se puede leer la sesión del cliente de Steam.",
+                            "there is no token: paste it by hand. This system cannot read the Steam client session.",
+                        )
+                    elif caducado:
+                        error = tr(
+                            "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta, o pega un token a mano",
+                            "the stored session has expired and the Steam client has no fresh one. Open Steam and sign in, or paste a token by hand",
+                        )
+                    else:
+                        error = tr(
+                            "no hay token: abre el cliente de Steam y entra en tu cuenta, o pega uno a mano",
+                            "there is no token: open the Steam client and sign in, or paste one by hand",
+                        )
                 self._enviar(400, {"ok": False, "codigo": codigo, "error": error})
                 return
             if len(token) > 4000:
@@ -4227,7 +4235,7 @@ const TEXTOS = {
   es: {
     sub: "Exporta tu biblioteca familiar, separa lo que te prestan y detecta qué ha entrado nuevo.",
     paso1: "Paso 1 · Steam",
-    paso1Texto: 'Steam guarda la sesión en su navegador interno. Si el cliente está cerrado, el programa lee el token de ahí y no hay que copiar nada; mientras está abierto, ese fichero queda bloqueado y el token se pega a mano.',
+    paso1Texto: 'En Windows, el programa saca el token de la sesión del cliente de Steam cuando está cerrado, y lo guarda 24 horas. En Linux y macOS, o si no encuentra el cliente, se pega a mano.',
     porQue: "¿De dónde sale el token?",
     porQue1: "Steam guarda la sesión de su navegador interno en una cookie llamada <code>steamLoginSecure</code>.",
     porQue2: "El programa descifra esa cookie en tu equipo con la clave de Windows y usa el JWT que lleva dentro.",
@@ -4289,6 +4297,7 @@ const TEXTOS = {
     portapapelesVacio: "El portapapeles está vacío.",
     pegado: "Token pegado. Pulsa Actualizar.",
     faltaToken: "Abre el cliente de Steam y entra en tu cuenta, o pega un token a mano. Después pulsa Actualizar.",
+    faltaTokenOtro: "Pega el token a mano: en este sistema no se puede leer de Steam. Después pulsa Actualizar.",
     tokenCaducadoAviso: "La sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta.",
     tokenInvalidoAviso: "El token guardado no se puede leer. Abre el cliente de Steam y entra en tu cuenta, o pega uno nuevo.",
     tokenBloqueadoAviso: "Steam tiene bloqueado su fichero de cookies mientras está abierto. Ciérralo un momento y la app lo leerá sola, o pega el token a mano debajo.",
@@ -4316,7 +4325,7 @@ const TEXTOS = {
   en: {
     sub: "Export your family library, split what is shared with you and spot what is new.",
     paso1: "Step 1 · Steam",
-    paso1Texto: 'Steam keeps the session in its built-in browser. If the client is closed, the program reads the token from there and there is nothing to copy; while it is open, that file is locked and the token is pasted by hand.',
+    paso1Texto: 'On Windows, the program takes the token from the Steam client session while the client is closed and stores it for 24 hours. On Linux and macOS, or when the client is not found, the token is pasted by hand.',
     porQue: "Where does the token come from?",
     porQue1: "Steam keeps the session of its built-in browser in a cookie called <code>steamLoginSecure</code>.",
     porQue2: "The program decrypts that cookie on your computer with the Windows key and uses the JWT inside.",
@@ -4378,6 +4387,7 @@ const TEXTOS = {
     portapapelesVacio: "The clipboard is empty.",
     pegado: "Token pasted. Press Update.",
     faltaToken: "Open the Steam client and sign in, or paste a token by hand. Then press Update.",
+    faltaTokenOtro: "Paste the token by hand: this system cannot read it from Steam. Then press Update.",
     tokenCaducadoAviso: "The stored session has expired and the Steam client has no fresh one. Open Steam and sign in.",
     tokenInvalidoAviso: "The stored token cannot be read. Open the Steam client and sign in, or paste a new one.",
     tokenBloqueadoAviso: "Steam keeps its cookie file locked while it is open. Close it for a moment and the app will read it, or paste the token by hand below.",
@@ -4700,7 +4710,7 @@ function abreManual() {
 
 async function lanzar(auto) {
   const token = $("token").value.trim();
-  if (!token && !HAY_TOKEN) { ponEstado("faltaToken"); abreManual(); return; }
+  if (!token && !HAY_TOKEN) { ponEstado(CERRAR_STEAM ? "faltaToken" : "faltaTokenOtro"); abreManual(); return; }
   $("lanzar").disabled = true;
   OCUPADO = true;
   ponEstado(auto ? "guardadoActualizando" : "consultando");
@@ -5018,6 +5028,7 @@ def interfaz(args):
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 

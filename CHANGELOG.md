@@ -1,5 +1,13 @@
 # Cambios
 
+## 3.2.4 — 2026-12-09
+
+- La página explica el token según el sistema: en Windows sale de la caché del
+  cliente; en Linux y macOS se pega a mano, y el aviso ya no manda abrir Steam
+  cuando no sirve de nada.
+- La guía de instalación de la release menciona el botón de cerrar Steam.
+- Sin cambios en los datos generados.
+
 ## 3.2.3 — 2026-12-09
 
 - Corregida la reapertura de Steam al leer el token: con el cliente ya cerrado,

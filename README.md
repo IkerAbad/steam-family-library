@@ -114,7 +114,7 @@ Los tres endpoints de familia están sin documentar: funcionan hoy y pueden camb
 - **«Miembro 1», «Miembro 2»**: Steam ha frenado las consultas de nombres. Vuelve a actualizar o pega una API key gratuita; los nombres se guardan.
 - **«Ya hay otra ventana…»**: otra instancia está usando `datos/`. Ciérrala o pulsa **Detener la interfaz**.
 - **No encuentro Python**: instala Python 3.8 o superior con «Add python.exe to PATH»; en Windows también vale `py -3`.
-- **No se actualiza sola**: el token caduca a las 24 h y no hay uno nuevo en la caché de Steam; cierra Steam un momento para que lo lea, entra en Steam o pega uno a mano.
+- **No se actualiza sola**: el token caduca a las 24 h y no hay uno nuevo en la caché de Steam. Pulsa **Cerrar Steam y leer el token**, que lo cierra y lo reabre, o pega uno a mano.
 - **No lee el token del cliente**: solo funciona en Windows. Comprueba que Steam está abierto y con la sesión iniciada; si instalaste Steam en otra ruta, pega el token a mano.
 
 ## Desarrollo
@@ -244,7 +244,7 @@ The three family endpoints are undocumented: they work today and may change tomo
 - **"Miembro 1", "Miembro 2"**: Steam is throttling name lookups. Update again or paste a free API key; names are stored.
 - **"Another window..."**: another instance is using `datos/`. Close it or press **Detener la interfaz** (stop).
 - **Python not found**: install Python 3.8+ with "Add python.exe to PATH"; on Windows the `py -3` launcher also works.
-- **It does not update by itself**: the token expires after 24 h and the Steam cache has no fresh one; close Steam for a moment so the app reads it, sign in to Steam or paste one by hand.
+- **It does not update by itself**: the token expires after 24 h and the Steam cache has no fresh one. Press **Close Steam and read the token**, which closes and reopens it, or paste one by hand.
 - **It does not read the client token**: this only works on Windows. Check that Steam is open and signed in; if Steam is installed elsewhere, paste the token by hand.
 
 ## Development
