@@ -41,7 +41,7 @@ from pathlib import Path
 API = "https://api.steampowered.com"
 COMUNIDAD = "https://steamcommunity.com"
 TIENDA = "https://store.steampowered.com"
-VERSION = "3.2.1"
+VERSION = "3.2.2"
 UA = f"steam-family-library/{VERSION}"
 EXCLUDE_REASONS = {
     0: "",
@@ -3278,6 +3278,33 @@ _DOMINIOS_STEAM = (
     "checkout.steampowered.com",
 )
 
+# Segundos que se espera a que Steam suelte el fichero al cerrarlo.
+ESPERA_CIERRE = 40
+
+
+def _juego_abierto():  # pragma: no cover
+    """AppID que Steam tiene en ejecución ahora mismo, o 0."""
+    if os.name != "nt":
+        return 0
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as clave:
+            valor, _ = winreg.QueryValueEx(clave, "RunningAppID")
+        return int(valor)
+    except Exception:
+        return 0
+
+
+def _steam_uri(uri):  # pragma: no cover
+    """Le pide algo al cliente con un URI steam:// (solo Windows)."""
+    if os.name != "nt":
+        return False
+    try:
+        os.startfile(uri)
+        return True
+    except Exception:
+        return False
+
 
 def _rutas_cache():  # pragma: no cover
     """Carpetas del navegador interno del cliente de Steam (solo Windows)."""
@@ -3432,26 +3459,27 @@ def estado_token():
         if fresco:
             token, origen, valido = fresco, "cliente", True
     bloqueado = not valido and _cookies_bloqueadas()
+    cerrar = os.name == "nt"
     if not token:
         if ruta is not None and ruta.exists():
             return {"guardado": True, "caduca": "", "caducado": True,
                     "horas": 0, "motivo": "invalido", "origen": "guardado",
-                    "bloqueado": bloqueado}
+                    "bloqueado": bloqueado, "cerrar_steam": cerrar}
         return {"guardado": False, "caduca": "", "caducado": False,
                 "horas": 0, "motivo": "bloqueado" if bloqueado else "ausente",
-                "origen": "", "bloqueado": bloqueado}
+                "origen": "", "bloqueado": bloqueado, "cerrar_steam": cerrar}
     exp = caducidad_token(token)
     if exp is None:
         return {"guardado": True, "caduca": "", "caducado": True,
                 "horas": 0, "motivo": "invalido", "origen": origen,
-                "bloqueado": bloqueado}
+                "bloqueado": bloqueado, "cerrar_steam": cerrar}
     restante = exp - datetime.now(tz=timezone.utc).timestamp()
     caducado = restante <= 0
     horas = max(0, int(restante // 3600))
     motivo = "caducado" if caducado else ("pronto" if restante < 2 * 3600 else "ok")
     return {"guardado": True, "caduca": caduca_token(token), "caducado": caducado,
             "horas": horas, "motivo": motivo, "origen": origen,
-            "bloqueado": bloqueado}
+            "bloqueado": bloqueado, "cerrar_steam": cerrar}
 
 
 def _guardar_secreto(ruta, texto):
@@ -3784,6 +3812,50 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._enviar(404, {"ok": False, "error": tr("no existe", "not found")})
 
+    def _leer_cliente(self):  # pragma: no cover
+        """Cierra Steam, espera a que suelte el fichero y guarda su token."""
+        if os.name != "nt":
+            self._enviar(400, {"ok": False, "error": tr(
+                "esto solo funciona en Windows", "this only works on Windows")})
+            return
+        juego = _juego_abierto()
+        if juego:
+            self._enviar(409, {"ok": False, "codigo": "juego_abierto", "error": tr(
+                f"hay un juego abierto en Steam (appid {juego}). Ciérralo y vuelve a intentarlo",
+                f"a game is running on Steam (appid {juego}). Close it and try again")})
+            return
+        if not CANDADO.acquire(blocking=False):
+            self._enviar(409, {"ok": False, "codigo": "ocupado", "error": tr(
+                "ya hay una actualización en curso. Espera a que termine.",
+                "an update is already running. Wait until it finishes.")})
+            return
+        try:
+            if not _steam_uri("steam://exit"):
+                self._enviar(500, {"ok": False, "codigo": "sin_steam", "error": tr(
+                    "no he podido cerrar Steam. Ciérralo tú y vuelve a pulsar Actualizar.",
+                    "I could not close Steam. Close it yourself and press Update again.")})
+                return
+            limite = time.time() + ESPERA_CIERRE
+            while time.time() < limite and _cookies_bloqueadas():
+                time.sleep(0.35)
+            if _cookies_bloqueadas():
+                self._enviar(504, {"ok": False, "codigo": "steam_abierto", "error": tr(
+                    "Steam sigue abierto. Ciérralo tú y vuelve a pulsar Actualizar.",
+                    "Steam is still open. Close it yourself and press Update again.")})
+                return
+            token = token_del_cliente()
+            if not token:
+                self._enviar(500, {"ok": False, "codigo": "sin_token", "error": tr(
+                    "Steam se ha cerrado pero no he encontrado el token. Ábrelo, entra en tu cuenta y vuelve a intentarlo.",
+                    "Steam closed but no token was found. Open it, sign in and try again.")})
+                return
+            guardar_token(token)
+        finally:
+            CANDADO.release()
+            _steam_uri("steam://open/main")
+        self._enviar(200, {"ok": True, "caduca": caduca_token(token),
+                           "token": estado_token()})
+
     def _zip_datos(self):
         """Los ficheros generados, en un ZIP para llevárselos o hacer copia."""
         memoria = io.BytesIO()
@@ -3831,6 +3903,10 @@ class Handler(BaseHTTPRequestHandler):
             self._enviar(400, {"ok": False, "error": tr("esperaba un objeto JSON", "expected a JSON object")})
             return
         idioma(cuerpo.get("idioma"))
+
+        if self.path == "/api/leer-cliente":
+            self._leer_cliente()
+            return
 
         if self.path == "/api/actualizar":
             guardado = _leer_secreto(ruta_token())
@@ -4049,6 +4125,7 @@ html[data-tema="claro"] .nota { background:#fdf6e3; border-color:#e5c98a; color:
     <h2 data-t="paso2">Paso 2 · Actualiza</h2>
     <div id="avisoToken" role="alert" hidden>
       <span id="avisoTokenTexto"></span>
+      <button id="leerCliente" type="button" data-t="leerCliente" hidden>Cerrar Steam y leer el token</button>
     </div>
     <div class="fila">
       <button id="lanzar" type="button" data-t="lanzar">Actualizar</button>
@@ -4132,6 +4209,9 @@ const TEXTOS = {
     mostrar: "Mostrar",
     ocultar: "Ocultar",
     lanzar: "Actualizar",
+    leerCliente: "Cerrar Steam y leer el token",
+    leerClienteConfirm: "Se cierra Steam unos segundos y se vuelve a abrir. Si tienes un juego abierto, ciérralo antes. ¿Continuar?",
+    leerClienteEspera: "Cerrando Steam y leyendo el token…",
     manualTitulo: "Pegar el token a mano",
     manualTexto: 'Hace falta si el programa no encuentra el cliente o si Steam está abierto, porque entonces no deja leer su fichero. Abre la tienda en el navegador, entra en tu cuenta, pulsa F12 y ve a <b>Application → Cookies → store.steampowered.com</b>. Copia el valor de <code>steamLoginSecure</code> entero: vale tal cual, con el SteamID y el <code>||</code> delante.',
     guardaTitulo: "Qué guarda y qué no",
@@ -4218,6 +4298,9 @@ const TEXTOS = {
     mostrar: "Show",
     ocultar: "Hide",
     lanzar: "Update",
+    leerCliente: "Close Steam and read the token",
+    leerClienteConfirm: "Steam will close for a few seconds and reopen. If a game is running, close it first. Continue?",
+    leerClienteEspera: "Closing Steam and reading the token…",
     manualTitulo: "Paste the token by hand",
     manualTexto: 'Needed if the program cannot find the client, or if Steam is open, because then it will not let its file be read. Open the store in your browser, sign in, press F12 and go to <b>Application → Cookies → store.steampowered.com</b>. Copy the whole <code>steamLoginSecure</code> value: it works as is, with the SteamID and the <code>||</code> in front.',
     guardaTitulo: "What is stored and what is not",
@@ -4328,6 +4411,7 @@ let OCUPADO = false;
 let VISIBLE = false;
 let HAY_TOKEN = false;
 let BLOQUEADO = false;
+let CERRAR_STEAM = false;
 let ESTADO = {clave: "", extra: "", texto: "", error: false};
 
 function pintaEstado() {
@@ -4346,13 +4430,16 @@ function ponError(texto) {
 
 function muestraAvisoToken(estado) {
   const caja = $("avisoToken");
+  const boton = $("leerCliente");
   if (!estado || (!estado.bloqueado && !estado.guardado) ||
       (!estado.bloqueado && !estado.caducado && estado.motivo !== "pronto")) {
     caja.hidden = true;
+    boton.hidden = true;
     $("avisoTokenTexto").textContent = "";
     return;
   }
   caja.hidden = false;
+  boton.hidden = !(estado.bloqueado && (estado.cerrar_steam || CERRAR_STEAM));
   if (estado.bloqueado) {
     $("avisoTokenTexto").textContent = T("tokenBloqueadoAviso");
   } else if (estado.caducado) {
@@ -4449,6 +4536,31 @@ $("pegar").addEventListener("click", async () => {
   VISIBLE = false;
   $("ver").textContent = T("mostrar");
   ponEstado("pegado");
+});
+
+$("leerCliente").addEventListener("click", async () => {
+  if (!confirm(T("leerClienteConfirm"))) return;
+  const boton = $("leerCliente");
+  boton.disabled = true;
+  boton.hidden = true;
+  ponEstado("leerClienteEspera");
+  try {
+    const r = await fetch("/api/leer-cliente", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({idioma: IDIOMA})
+    });
+    const d = await r.json();
+    if (!d.ok) { ponError(d.error || T("actualizarFallo")); return; }
+    HAY_TOKEN = true;
+    BLOQUEADO = false;
+    muestraAvisoToken({guardado: true, motivo: "ok"});
+    await lanzar(true);
+  } catch (e) {
+    ponError(T("sinConexion") + " (" + e.message + ")");
+  } finally {
+    boton.disabled = false;
+  }
 });
 
 function pintar(d) {
@@ -4645,6 +4757,7 @@ async function arranque() {
     const d = await r.json();
     muestraAvisoToken(d);
     BLOQUEADO = !!(d && d.bloqueado);
+    CERRAR_STEAM = !!(d && d.cerrar_steam);
     if (d && d.bloqueado) {
       HAY_TOKEN = false;
       ponEstado("tokenBloqueadoEstado");
@@ -4689,6 +4802,7 @@ async function vigilaToken() {
     muestraAvisoToken(d);
     const antes = BLOQUEADO;
     BLOQUEADO = !!(d && d.bloqueado);
+    CERRAR_STEAM = !!(d && d.cerrar_steam);
     if (antes && !BLOQUEADO && d && d.guardado && !d.caducado) {
       // Steam se ha cerrado y su token ya se puede leer: se actualiza sola.
       HAY_TOKEN = true;
@@ -4874,3 +4988,6 @@ def interfaz(args):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+

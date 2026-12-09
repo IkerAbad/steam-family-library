@@ -1,5 +1,14 @@
 # Cambios
 
+## 3.2.2 — 2026-12-09
+
+- Botón **Cerrar Steam y leer el token** para cuando el fichero está bloqueado:
+  comprueba que no haya un juego abierto, cierra Steam, espera a que suelte el
+  fichero, guarda el token y vuelve a abrir Steam. Un clic, sin copiar cookies.
+- Si hay un juego abierto o Steam no se cierra, no toca nada y lo explica.
+- Sin cambios en los datos generados.
+- 174 pruebas comunes, 59 de navegador y 11 de plataforma.
+
 ## 3.2.1 — 2026-12-08
 
 - Con Steam abierto, el cliente bloquea su fichero de cookies y nadie más

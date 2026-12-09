@@ -36,6 +36,8 @@ Mientras Steam está abierto no deja leer ese fichero. La app lo intenta al arra
 
 Al arrancar y cada minuto la app comprueba la caducidad: si ha caducado (o le queda menos de una hora), enseña el motivo, abre el campo y no intenta actualizar hasta que haya un token nuevo. El token caducado no se borra en silencio: queda marcado para que sepas qué pasó.
 
+Con Steam abierto y sin token, el aviso trae el botón **Cerrar Steam y leer el token**: comprueba que no haya un juego abierto, cierra Steam, espera a que suelte el fichero, lee el token y vuelve a abrir Steam. Si hay un juego abierto no toca nada y lo dice.
+
 ## Qué genera
 
 | Fichero | Contenido |
@@ -124,7 +126,7 @@ python -m unittest discover -s pruebas_plataforma -p "test_windows.py" -v  # Win
 python -m unittest discover -s pruebas_plataforma -p "test_posix.py" -v    # Linux y macOS
 ```
 
-170 pruebas comunes, 59 de navegador y 11 de plataforma (9 de Windows y 2 de POSIX). Ninguna se salta: la suite común no lleva pruebas de plataforma ni de navegador; la de interfaz se ejecuta en el workflow **Interfaz** con Chromium instalado, y cada workflow de sistema ejecuta su módulo de plataforma. Ninguna prueba toca la red real ni la caché real de Steam: `pruebas/falso.py` imita la API de Steam, la caché de cookies se fabrica en un directorio temporal y la interfaz levanta un servidor local. La cobertura se publica como `htmlcov` y `coverage.xml`: 93 % de `steam_families.py`, 96 % de `empaquetar.py` y 96 % de `notas_release.py`; el CI falla por debajo del 90 %.
+174 pruebas comunes, 59 de navegador y 11 de plataforma (9 de Windows y 2 de POSIX). Ninguna se salta: la suite común no lleva pruebas de plataforma ni de navegador; la de interfaz se ejecuta en el workflow **Interfaz** con Chromium instalado, y cada workflow de sistema ejecuta su módulo de plataforma. Ninguna prueba toca la red real ni la caché real de Steam: `pruebas/falso.py` imita la API de Steam, la caché de cookies se fabrica en un directorio temporal y la interfaz levanta un servidor local. La cobertura se publica como `htmlcov` y `coverage.xml`: 92 % de `steam_families.py`, 96 % de `empaquetar.py` y 96 % de `notas_release.py`; el CI falla por debajo del 90 %.
 
 ## Créditos
 
@@ -163,6 +165,8 @@ Steam does not let that file be read while it is open. The app tries on startup 
 3. Paste it in the interface, under **Paste the token by hand**.
 
 On startup and every minute the app checks the expiry: if it has expired (or less than an hour is left), it shows the reason, focuses the field and does not try to update until there is a new token. The expired token is not silently deleted: it stays flagged so you know what happened.
+
+With Steam open and no token, the banner shows the **Close Steam and read the token** button: it checks that no game is running, closes Steam, waits for the file to be released, reads the token and opens Steam again. If a game is running it does nothing and says so.
 
 ## What it generates
 
@@ -252,10 +256,11 @@ python -m unittest discover -s pruebas_plataforma -p "test_windows.py" -v  # Win
 python -m unittest discover -s pruebas_plataforma -p "test_posix.py" -v    # Linux and macOS
 ```
 
-170 common tests, 59 browser tests and 11 platform tests (9 Windows and 2 POSIX). None is skipped: the common suite has no platform or browser tests, the interface suite runs in the **Interfaz** workflow with Chromium installed, and each OS workflow runs its platform module. No test touches the real network or the real Steam cache: `pruebas/falso.py` imitates the Steam API, the cookie cache is built in a temporary directory and the interface starts a local server. Coverage is published as `htmlcov` and `coverage.xml`: 93 % for `steam_families.py`, 96 % for `empaquetar.py` and 96 % for `notas_release.py`; CI fails below 90 %.
+174 common tests, 59 browser tests and 11 platform tests (9 Windows and 2 POSIX). None is skipped: the common suite has no platform or browser tests, the interface suite runs in the **Interfaz** workflow with Chromium installed, and each OS workflow runs its platform module. No test touches the real network or the real Steam cache: `pruebas/falso.py` imitates the Steam API, the cookie cache is built in a temporary directory and the interface starts a local server. Coverage is published as `htmlcov` and `coverage.xml`: 92 % for `steam_families.py`, 96 % for `empaquetar.py` and 96 % for `notas_release.py`; CI fails below 90 %.
 
 ## Credits
 
 Based on [salah153/steam-family-library](https://github.com/salah153/steam-family-library). MIT, see `LICENSE`.
 
 Changelog: [CHANGELOG.md](CHANGELOG.md).
+
