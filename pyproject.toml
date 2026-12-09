@@ -31,5 +31,3 @@ steam-families = "steam_families:main"
 
 [tool.setuptools]
 py-modules = ["steam_families"]
-
-
