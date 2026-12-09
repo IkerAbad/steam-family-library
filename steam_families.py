@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -41,7 +42,7 @@ from pathlib import Path
 API = "https://api.steampowered.com"
 COMUNIDAD = "https://steamcommunity.com"
 TIENDA = "https://store.steampowered.com"
-VERSION = "3.2.2"
+VERSION = "3.2.3"
 UA = f"steam-family-library/{VERSION}"
 EXCLUDE_REASONS = {
     0: "",
@@ -3281,6 +3282,9 @@ _DOMINIOS_STEAM = (
 # Segundos que se espera a que Steam suelte el fichero al cerrarlo.
 ESPERA_CIERRE = 40
 
+# Margen para que Steam termine de apagarse antes de volver a abrirlo.
+ESPERA_REAPERTURA = 2.5
+
 
 def _juego_abierto():  # pragma: no cover
     """AppID que Steam tiene en ejecución ahora mismo, o 0."""
@@ -3304,6 +3308,31 @@ def _steam_uri(uri):  # pragma: no cover
         return True
     except Exception:
         return False
+
+
+def _ruta_steam():  # pragma: no cover
+    """Ruta de steam.exe según el registro, o cadena vacía."""
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as clave:
+            valor, _ = winreg.QueryValueEx(clave, "SteamExe")
+        return str(valor).replace("/", "\\")
+    except Exception:
+        return ""
+
+
+def _abrir_steam():  # pragma: no cover
+    """Abre Steam; con el cliente cerrado, el URI se pierde, así que va el exe."""
+    ruta = _ruta_steam()
+    if ruta and os.path.isfile(ruta):
+        try:
+            subprocess.Popen([ruta], close_fds=True)
+            return True
+        except Exception:
+            pass
+    return _steam_uri("steam://open/main")
 
 
 def _rutas_cache():  # pragma: no cover
@@ -3852,7 +3881,8 @@ class Handler(BaseHTTPRequestHandler):
             guardar_token(token)
         finally:
             CANDADO.release()
-            _steam_uri("steam://open/main")
+            time.sleep(ESPERA_REAPERTURA)
+            _abrir_steam()
         self._enviar(200, {"ok": True, "caduca": caduca_token(token),
                            "token": estado_token()})
 
@@ -4988,6 +5018,8 @@ def interfaz(args):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
 
 
 

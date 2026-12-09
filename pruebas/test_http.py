@@ -259,8 +259,10 @@ class PruebaHttp(unittest.TestCase):
         llamadas = []
         with mock.patch.object(sfl, "_juego_abierto", return_value=0), \
                 mock.patch.object(sfl, "ESPERA_CIERRE", 1.0), \
+                mock.patch.object(sfl, "ESPERA_REAPERTURA", 0), \
                 mock.patch.object(sfl, "_steam_uri",
                                   side_effect=lambda u: llamadas.append(u) or True), \
+                mock.patch.object(sfl, "_abrir_steam") as abrir, \
                 mock.patch.object(sfl, "_cookies_bloqueadas",
                                   side_effect=[True, False, False]), \
                 mock.patch.object(sfl, "token_del_cliente", return_value=tok):
@@ -268,7 +270,8 @@ class PruebaHttp(unittest.TestCase):
         try:
             self.assertEqual(codigo, 200)
             self.assertTrue(json.loads(cuerpo)["ok"])
-            self.assertEqual(llamadas, ["steam://exit", "steam://open/main"])
+            self.assertEqual(llamadas, ["steam://exit"])
+            abrir.assert_called_once()
             self.assertEqual(sfl._leer_secreto(sfl.ruta_token()), tok)
         finally:
             sfl.olvidar_token()
@@ -276,28 +279,35 @@ class PruebaHttp(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "solo Windows")
     def test_leer_cliente_no_toca_nada_con_un_juego_abierto(self):
         with mock.patch.object(sfl, "_juego_abierto", return_value=730), \
-                mock.patch.object(sfl, "_steam_uri") as uri:
+                mock.patch.object(sfl, "_steam_uri") as uri, \
+                mock.patch.object(sfl, "_abrir_steam") as abrir:
             codigo, cuerpo = self.post("/api/leer-cliente", {})
         self.assertEqual(codigo, 409)
         self.assertIn("game is running", json.loads(cuerpo)["error"])
         uri.assert_not_called()
+        abrir.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "solo Windows")
     def test_leer_cliente_si_steam_no_se_cierra(self):
         with mock.patch.object(sfl, "_juego_abierto", return_value=0), \
                 mock.patch.object(sfl, "ESPERA_CIERRE", 0.3), \
+                mock.patch.object(sfl, "ESPERA_REAPERTURA", 0), \
                 mock.patch.object(sfl, "_steam_uri", return_value=True) as uri, \
+                mock.patch.object(sfl, "_abrir_steam") as abrir, \
                 mock.patch.object(sfl, "_cookies_bloqueadas", return_value=True):
             codigo, cuerpo = self.post("/api/leer-cliente", {})
         self.assertEqual(codigo, 504)
         self.assertIn("still open", json.loads(cuerpo)["error"])
-        self.assertEqual(uri.call_count, 2)
+        self.assertEqual(uri.call_count, 1)
+        abrir.assert_called_once()
 
     @unittest.skipUnless(os.name == "nt", "solo Windows")
     def test_leer_cliente_si_no_encuentra_el_token(self):
         with mock.patch.object(sfl, "_juego_abierto", return_value=0), \
                 mock.patch.object(sfl, "ESPERA_CIERRE", 0.3), \
+                mock.patch.object(sfl, "ESPERA_REAPERTURA", 0), \
                 mock.patch.object(sfl, "_steam_uri", return_value=True), \
+                mock.patch.object(sfl, "_abrir_steam"), \
                 mock.patch.object(sfl, "_cookies_bloqueadas", return_value=False), \
                 mock.patch.object(sfl, "token_del_cliente", return_value=None):
             codigo, cuerpo = self.post("/api/leer-cliente", {})
@@ -538,4 +548,5 @@ class PruebaHttp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

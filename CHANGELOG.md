@@ -1,5 +1,15 @@
 # Cambios
 
+## 3.2.3 — 2026-12-09
+
+- Corregida la reapertura de Steam al leer el token: con el cliente ya cerrado,
+  el URI `steam://open/main` se perdía y Steam no volvía. Ahora se lanza
+  `steam.exe` desde el registro, que arranca siempre.
+- Probado de punta a punta: cierre en 1,1 s, token leído y guardado, Steam
+  abierto de nuevo en menos de un segundo.
+- La 3.2.2 de PyPI no reabría Steam; usa esta.
+- 174 pruebas comunes, 59 de navegador y 11 de plataforma.
+
 ## 3.2.2 — 2026-12-09
 
 - Botón **Cerrar Steam y leer el token** para cuando el fichero está bloqueado:
