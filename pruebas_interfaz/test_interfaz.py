@@ -10,6 +10,7 @@ Se saltan si Playwright no está instalado:
 import base64
 import csv
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -999,8 +1000,11 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertIn("bloqueado", pagina.inner_text("#avisoToken"))
             self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
             self.assertIn("bloquea", pagina.inner_text("#estado"))
-            self.assertTrue(pagina.is_visible("#leerCliente"))
-            self.assertIn("Cerrar Steam", pagina.inner_text("#leerCliente"))
+            if os.name == "nt":
+                self.assertTrue(pagina.is_visible("#leerCliente"))
+                self.assertIn("Cerrar Steam", pagina.inner_text("#leerCliente"))
+            else:
+                self.assertFalse(pagina.is_visible("#leerCliente"))
         finally:
             sfl._cookies_bloqueadas = original
             sfl.olvidar_token()
