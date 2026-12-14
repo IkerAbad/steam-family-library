@@ -3344,8 +3344,12 @@ def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
     limite = time.time() + espera
     while time.time() < limite:
         time.sleep(intervalo)
-        r = api_post("PollAuthSessionStatus",
-                     {"client_id": client_id, "request_id": request_id})
+        try:
+            r = api_post("PollAuthSessionStatus",
+                         {"client_id": client_id, "request_id": request_id})
+        except OSError:
+            # Un corte de red pasajero no debe tumbar la espera del QR.
+            continue
         if r.get("new_client_id"):
             client_id = r["new_client_id"]
         if r.get("new_challenge_url") and en_url:
