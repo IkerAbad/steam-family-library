@@ -3342,6 +3342,7 @@ def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
     Si Steam renueva el QR mientras tanto, se avisa con `en_url(nueva_url)`.
     """
     limite = time.time() + espera
+    ultimo = time.time()
     while time.time() < limite:
         time.sleep(intervalo)
         try:
@@ -3352,7 +3353,9 @@ def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
             continue
         if r.get("new_client_id"):
             client_id = r["new_client_id"]
-        if r.get("new_challenge_url") and en_url:
+        # Steam manda un QR nuevo casi en cada consulta; se enseña como mucho cada 30 s.
+        if r.get("new_challenge_url") and en_url and time.time() - ultimo > 30:
+            ultimo = time.time()
             en_url(r["new_challenge_url"])
         if r.get("refresh_token"):
             return r["refresh_token"]
