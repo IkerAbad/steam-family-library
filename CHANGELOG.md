@@ -1,5 +1,21 @@
 # Cambios
 
+## 3.2.0 — 2026-12-18
+
+- Steam retiró en diciembre de 2026 la página que entregaba el token para
+  copiarlo a mano. El programa ahora inicia sesión con un QR aprobado en la app
+  móvil de Steam: botón **Iniciar sesión con QR** en la interfaz y
+  `--login-qr` en la terminal. Tras aprobarlo, comprueba que Steam acepta el
+  token para el grupo familiar.
+- Codificador de QR propio, sin dependencias nuevas. El QR se dibuja en la
+  interfaz (SVG) y en la terminal.
+- Se retiran el marcador «Copiar token» y los enlaces a la página que ya no
+  existe. El token a mano sigue disponible como opción.
+- El token dura unas 24 horas y Steam no permite renovarlo solo con este
+  método: al caducar hay que escanear otro QR.
+- README con guía paso a paso, avisos de seguridad y límites, en español e
+  inglés.
+
 ## 3.1.2 — 2026-11-25
 
 - La interfaz y los mensajes salen en inglés por defecto. El español sigue

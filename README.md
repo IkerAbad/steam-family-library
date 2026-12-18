@@ -20,19 +20,32 @@ Si prefieres instalarlo como paquete de Python: `pip install steam-families-libr
 
 1. Instala [Python 3.8 o superior](https://www.python.org/downloads/). En Windows, marca «Add python.exe to PATH».
 2. Windows: doble clic en `iniciar.cmd`. Linux o macOS: `./iniciar.sh`. Los datos se guardan en la subcarpeta `datos/`.
-3. Se abre una página en `127.0.0.1`. Pega el token la primera vez; a partir de ahí se guarda cifrado y la app se actualiza sola hasta que caduque. Con la ventana abierta repite cada 6 horas (`--cada`).
+3. Se abre una página en `127.0.0.1`. Pulsa **Iniciar sesión con QR** y escanéalo con la app móvil de Steam; el token queda guardado cifrado y la app se actualiza sola hasta que caduque. Con la ventana abierta repite cada 6 horas (`--cada`).
 
 Solo puede haber una ventana usando la misma carpeta de datos. Si abres otra, avisa y se cierra.
 
-### El token
+### Iniciar sesión
 
-El token es un JWT que Steam caduca cada 24 horas. La app lo comprueba al arrancar y cada minuto: si ha caducado (o le queda menos de una hora), enseña el motivo y un enlace **Renovar token** a la página oficial, enfoca el campo y no intenta actualizar hasta que pegues uno nuevo. El token caducado no se borra en silencio: queda marcado para que sepas qué pasó.
+Steam retiró en diciembre de 2026 la página que daba el token para copiarlo a mano. Ahora el programa lo pide como lo hace la web de Steam: muestra un QR, lo apruebas en el móvil y Steam le entrega un token de acceso. La contraseña nunca pasa por el programa.
 
-1. Abre `https://store.steampowered.com/pointssummary/ajaxgetasyncconfig` con la sesión de Steam iniciada.
-2. Copia el valor de `webapi_token`. Vale el token suelto o el JSON entero.
-3. Pégalo en la interfaz.
+- El token dura unas 24 horas. Steam no permite renovarlo solo con este método, así que al caducar la app lo avisa y escaneas otro QR (un botón **Renovar token**).
+- Sin interfaz: `python steam_families.py --login-qr` dibuja el QR en la terminal, espera la aprobación, guarda el token y comprueba que Steam lo acepta para tu grupo familiar.
+- Opcional: `--token` o la variable `STEAM_WEBAPI_TOKEN` siguen aceptando un token que tengas por otro medio, y la interfaz tiene **Usar un token a mano**.
 
-En la propia página hay un marcador **Copiar token** que lo deja en el portapapeles de un clic, y un botón **Pegar**.
+## Guía paso a paso
+
+**Qué necesitas:** pertenecer a un grupo familiar de Steam, la app móvil de Steam con Steam Guard activado y Python 3.8 o superior (o la release de Windows, que no lo pide).
+
+1. **Arranca.** Windows: doble clic en `iniciar.cmd`. Linux o macOS: `./iniciar.sh`. Se abre el navegador en `127.0.0.1`.
+2. **Inicia sesión.** Pulsa **Iniciar sesión con QR**. Aparece un código que se renueva solo.
+3. **Escanéalo.** En el móvil: app de Steam, **Steam Guard**, **Iniciar sesión con QR**, apunta a la pantalla y aprueba. Hazlo tú, en el momento, con el QR de tu propia pantalla.
+4. **Espera unos segundos.** La página guarda el token y descarga la biblioteca. Verás cuántos juegos son tuyos y cuántos te prestan.
+5. **Usa el panel.** `panel.html` queda en la carpeta `datos/` y también se abre desde la interfaz.
+6. **Al día siguiente.** Cuando el token caduque aparece el aviso **Renovar token**: pulsa, escanea otro QR y listo.
+
+**Seguridad.** Steam puede mostrar un aviso en rojo («Never scan codes from another user» o similar) al aprobar un QR. Es normal y es una protección: aprueba solo el QR que acabas de generar tú. Si no lo pediste, no lo apruebes. El token es de solo lectura sobre tu grupo familiar; puedes borrarlo con **olvidar** y ver las sesiones activas en Steam Guard.
+
+**Límites.** Usa interfaces de Steam que Valve no documenta. Si cambia el inicio de sesión por QR o los endpoints de familia, puede dejar de funcionar hasta que se adapte el programa; abre un [issue](https://github.com/IkerAbad/steam-family-library/issues) con el mensaje que ves.
 
 ## Qué genera
 
@@ -97,7 +110,7 @@ Los tres endpoints de familia están sin documentar: funcionan hoy y pueden camb
 
 ## Límites
 
-- El token caduca cada 24 horas. Sin guardar una cookie de sesión no hay forma de renovarlo solo, y guardar cookies queda descartado.
+- El token caduca cada 24 horas y Steam no permite renovarlo solo con este método. Guardar cookies queda descartado: cuando caduca, se escanea otro QR.
 - Los free-to-play cuentan como biblioteca: un juego gratis reclamado también sale como novedad.
 - «Comprado», «key» y «regalo» no se distinguen: el endpoint solo dice que alguien lo tiene.
 - `rt_time_acquired` se usa como fecha de adquisición porque cuadra con compras reales, pero Valve no documenta su significado exacto.
@@ -106,11 +119,13 @@ Los tres endpoints de familia están sin documentar: funcionan hoy y pueden camb
 
 ## Problemas
 
-- **401 al actualizar**: el token ha caducado o se copió cortado. Abre la página del token con la sesión iniciada, usa el marcador **Copiar token** y pulsa **Pegar**. Si sigue, cierra sesión en Steam, entra de nuevo y saca otro.
+- **401 al actualizar**: el token ha caducado. Pulsa **Renovar token** y escanea otro QR. Si sigue, cierra sesión en Steam, entra de nuevo y repite.
+- **El QR no se aprueba o caduca**: tarda unos minutos como mucho. Ten la app de Steam abierta en Steam Guard antes de pulsar el botón y escanea el código que ves en ese momento.
+- **«No hay grupo familiar»**: la cuenta con la que aprobaste el QR no está en un grupo familiar de Steam.
 - **«Miembro 1», «Miembro 2»**: Steam ha frenado las consultas de nombres. Vuelve a actualizar o pega una API key gratuita; los nombres se guardan.
 - **«Ya hay otra ventana…»**: otra instancia está usando `datos/`. Ciérrala o pulsa **Detener la interfaz**.
 - **No encuentro Python**: instala Python 3.8 o superior con «Add python.exe to PATH»; en Windows también vale `py -3`.
-- **No se actualiza sola**: el token caduca a las 24 h; pega uno nuevo.
+- **No se actualiza sola**: el token caduca a las 24 h; escanea otro QR.
 
 ## Desarrollo
 
@@ -145,19 +160,32 @@ If you prefer to install it as a Python package: `pip install steam-families-lib
 
 1. Install [Python 3.8 or higher](https://www.python.org/downloads/). On Windows, tick "Add python.exe to PATH".
 2. Windows: double-click `iniciar.cmd`. Linux or macOS: `./iniciar.sh`. Data is stored in the `datos/` subfolder.
-3. A page opens on `127.0.0.1`. Paste the token the first time; from then on it is stored encrypted and the app updates itself until it expires. While the window is open it repeats every 6 hours (`--cada`).
+3. A page opens on `127.0.0.1`. Press **Sign in with QR** and scan it with the Steam mobile app; the token is stored encrypted and the app updates itself until it expires. While the window is open it repeats every 6 hours (`--cada`).
 
 Only one window can use the same data folder. If you open another one, it warns and closes.
 
-### The token
+### Signing in
 
-The token is a JWT that Steam expires every 24 hours. The app checks it on startup and every minute: if it has expired (or less than an hour is left), it shows the reason and a **Renew token** link to the official page, focuses the field and does not try to update until you paste a new one. The expired token is not silently deleted: it stays flagged so you know what happened.
+In December 2026 Steam removed the page that handed out the token to copy by hand. The program now asks for it the way Steam's own site does: it shows a QR, you approve it on your phone and Steam gives it an access token. Your password never goes through the program.
 
-1. Open `https://store.steampowered.com/pointssummary/ajaxgetasyncconfig` while signed in to Steam.
-2. Copy the value of `webapi_token`. Either the bare token or the whole JSON works.
-3. Paste it in the interface.
+- The token lasts about 24 hours. Steam does not allow renewing it automatically with this method, so when it expires the app tells you and you scan another QR (a **Renew token** button).
+- Without the interface: `python steam_families.py --login-qr` draws the QR in the terminal, waits for the approval, stores the token and checks that Steam accepts it for your family group.
+- Optional: `--token` or the `STEAM_WEBAPI_TOKEN` variable still accept a token you got another way, and the interface has **Use a token by hand**.
 
-The page itself has a **Copiar token** bookmarklet that puts the token on the clipboard in one click, and a **Pegar** (paste) button.
+## Step-by-step guide
+
+**What you need:** to belong to a Steam family group, the Steam mobile app with Steam Guard enabled, and Python 3.8 or higher (or the Windows release, which does not need it).
+
+1. **Start it.** Windows: double-click `iniciar.cmd`. Linux or macOS: `./iniciar.sh`. The browser opens on `127.0.0.1`.
+2. **Sign in.** Press **Sign in with QR**. A code appears and refreshes itself.
+3. **Scan it.** On your phone: Steam app, **Steam Guard**, **Sign in with QR**, point at the screen and approve. Do it yourself, right then, with the QR on your own screen.
+4. **Wait a few seconds.** The page stores the token and downloads the library. You will see how many games are yours and how many are lent to you.
+5. **Use the panel.** `panel.html` stays in the `datos/` folder and also opens from the interface.
+6. **The next day.** When the token expires the **Renew token** notice appears: press it, scan another QR and you are done.
+
+**Security.** Steam may show a red warning ("Never scan codes from another user" or similar) when you approve a QR. That is normal and it is a protection: approve only the QR you just generated yourself. If you did not request it, do not approve it. The token is read-only on your family group; you can delete it with **forget** and see active sessions in Steam Guard.
+
+**Limits.** It uses Steam interfaces that Valve does not document. If the QR sign-in or the family endpoints change, it may stop working until the program is adapted; open an [issue](https://github.com/IkerAbad/steam-family-library/issues) with the message you see.
 
 ## What it generates
 
@@ -222,7 +250,7 @@ The three family endpoints are undocumented: they work today and may change tomo
 
 ## Limits
 
-- The token expires every 24 hours. Without storing a session cookie there is no way to renew it automatically, and storing cookies is ruled out.
+- The token expires every 24 hours and Steam does not allow renewing it automatically with this method. Storing cookies is ruled out: when it expires, you scan another QR.
 - Free-to-play games count as library: a free game that was claimed also shows up as new.
 - "Bought", "key" and "gift" cannot be told apart: the endpoint only says that someone has it.
 - `rt_time_acquired` is used as the acquisition date because it matches real purchases, but Valve does not document what it exactly means.
@@ -231,11 +259,13 @@ The three family endpoints are undocumented: they work today and may change tomo
 
 ## Troubleshooting
 
-- **401 when updating**: the token expired or was copied truncated. Open the token page while signed in, use the **Copiar token** bookmark and press **Pegar** (paste). If it persists, sign out of Steam, sign in again and get a new one.
+- **401 when updating**: the token expired. Press **Renew token** and scan another QR. If it persists, sign out of Steam, sign in again and repeat.
+- **The QR is not approved or expires**: it takes a few minutes at most. Have the Steam app open on Steam Guard before pressing the button and scan the code you see at that moment.
+- **"No family group"**: the account that approved the QR is not in a Steam family group.
 - **"Miembro 1", "Miembro 2"**: Steam is throttling name lookups. Update again or paste a free API key; names are stored.
 - **"Another window..."**: another instance is using `datos/`. Close it or press **Detener la interfaz** (stop).
 - **Python not found**: install Python 3.8+ with "Add python.exe to PATH"; on Windows the `py -3` launcher also works.
-- **It does not update by itself**: the token expires after 24 h; paste a new one.
+- **It does not update by itself**: the token expires after 24 h; scan another QR.
 
 ## Development
 

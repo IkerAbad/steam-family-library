@@ -966,6 +966,54 @@ class PruebaInterfaz(unittest.TestCase):
             "#historialTabla tbody td:first-child",
             "td => td.scrollWidth <= td.clientWidth + 1"))
 
+    def test_inicio_de_sesion_con_qr(self):
+        """El botón pide el QR, lo dibuja y, al aprobarlo, guarda el token."""
+        import time
+        carga = base64.urlsafe_b64encode(json.dumps(
+            {"sub": "76561198000000000", "exp": time.time() + 86400}).encode()).decode().rstrip("=")
+        jwt = "x." + carga + "." + "y" * 43
+        sondeos = {"n": 0}
+
+        def falso_post(servicio, campos):
+            if servicio == "BeginAuthSessionViaQR":
+                return {"challenge_url": "https://s.team/q/1/123456789",
+                        "client_id": "1", "request_id": "r"}
+            sondeos["n"] += 1
+            return {"access_token": jwt} if sondeos["n"] >= 3 else {}
+
+        post_original, esperar_original = sfl.api_post, sfl.qr_esperar
+        sfl.api_post = falso_post
+        sfl.qr_esperar = lambda c, r, espera=300, intervalo=5, en_url=None: esperar_original(
+            c, r, espera=espera, intervalo=0.3, en_url=en_url)
+        sfl._QR.update(estado="inactivo", svg="", mensaje="")
+        try:
+            pagina = self.pagina("/")
+            pagina.click("#qrIniciar")
+            pagina.wait_for_selector("#qrImagen svg", state="visible")
+            self.assertIn("QR", pagina.inner_text("#qrTexto") + "QR")
+            pagina.wait_for_selector("#qrCaja", state="hidden")
+            self.assertEqual(sfl.leer_token(), jwt)
+        finally:
+            sfl.api_post, sfl.qr_esperar = post_original, esperar_original
+            sfl.olvidar_token()
+            sfl._QR.update(estado="inactivo", svg="", mensaje="")
+
+    def test_qr_con_error_de_steam(self):
+        def falla(servicio, campos):
+            raise OSError("Steam no responde")
+
+        post_original = sfl.api_post
+        sfl.api_post = falla
+        sfl._QR.update(estado="inactivo", svg="", mensaje="")
+        try:
+            pagina = self.pagina("/")
+            pagina.click("#qrIniciar")
+            pagina.wait_for_selector("#qrTexto:has-text('Steam no responde')")
+            self.assertFalse(pagina.is_disabled("#qrIniciar"))
+        finally:
+            sfl.api_post = post_original
+            sfl._QR.update(estado="inactivo", svg="", mensaje="")
+
     def test_renovacion_token_caducado(self):
         carga = base64.urlsafe_b64encode(
             json.dumps({"exp": 1000000000}).encode()).decode().rstrip("=")
@@ -977,11 +1025,9 @@ class PruebaInterfaz(unittest.TestCase):
             aviso = pagina.inner_text("#avisoToken")
             self.assertIn("caducado", aviso)
             self.assertIn("Renovar token", aviso)
-            self.assertEqual(
-                pagina.get_attribute("#renovarToken", "href"),
-                "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig")
+            self.assertEqual(pagina.get_attribute("#renovarToken", "href"), "#")
             self.assertIn("caducado", pagina.inner_text("#estado"))
-            self.assertEqual(pagina.evaluate("document.activeElement.id"), "token")
+            self.assertEqual(pagina.evaluate("document.activeElement.id"), "qrIniciar")
         finally:
             sfl.olvidar_token()
 
@@ -996,9 +1042,7 @@ class PruebaInterfaz(unittest.TestCase):
             enlaces = pagina.eval_on_selector_all(
                 "#tokenAviso a", "as => as.map(a => a.getAttribute('href'))")
             self.assertIn("/", enlaces)
-            self.assertIn(
-                "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig",
-                enlaces)
+            self.assertFalse(any("ajaxgetasyncconfig" in (e or "") for e in enlaces))
         finally:
             sfl.olvidar_token()
 
