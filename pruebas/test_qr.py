@@ -135,7 +135,6 @@ class PruebaLlamadas(unittest.TestCase):
         import tempfile
         from contextlib import redirect_stdout, redirect_stderr
         jwt = _jwt()
-        guardado = {}
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(sf, "ruta_token", lambda: pathlib.Path(d) / "t.bin"), \
                 mock.patch.object(sf, "qr_iniciar", lambda: (URL, "1", "r")), \
