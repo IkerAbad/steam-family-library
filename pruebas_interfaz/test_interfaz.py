@@ -981,7 +981,13 @@ class PruebaInterfaz(unittest.TestCase):
             sondeos["n"] += 1
             return {"access_token": jwt} if sondeos["n"] >= 3 else {}
 
+        def sin_red(*a, **k):
+            # Tras aprobar, la página actualiza sola: que no llegue a Steam de verdad.
+            raise sfl.die("sin red en la prueba")
+
         post_original, esperar_original = sfl.api_post, sfl.qr_esperar
+        get_original = sfl.api_get
+        sfl.api_get = sin_red
         sfl.api_post = falso_post
         sfl.qr_esperar = lambda c, r, espera=300, intervalo=5, en_url=None: esperar_original(
             c, r, espera=espera, intervalo=0.3, en_url=en_url)
@@ -995,6 +1001,7 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertEqual(sfl.leer_token(), jwt)
         finally:
             sfl.api_post, sfl.qr_esperar = post_original, esperar_original
+            sfl.api_get = get_original
             sfl.olvidar_token()
             sfl._QR.update(estado="inactivo", svg="", mensaje="")
 
