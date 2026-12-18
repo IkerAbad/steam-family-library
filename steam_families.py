@@ -3337,7 +3337,7 @@ def qr_iniciar():
 
 
 def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
-    """Espera a que el QR se apruebe en el móvil. Devuelve el token de refresco.
+    """Espera a que el QR se apruebe en el móvil. Devuelve (refresco, acceso).
 
     Si Steam renueva el QR mientras tanto, se avisa con `en_url(nueva_url)`.
     """
@@ -3358,7 +3358,7 @@ def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
             ultimo = time.time()
             en_url(r["new_challenge_url"])
         if r.get("refresh_token"):
-            return r["refresh_token"]
+            return r["refresh_token"], r.get("access_token", "")
     raise OSError("el QR no se aprobó a tiempo")
 
 
@@ -3419,15 +3419,29 @@ def iniciar_sesion_qr():
         url, cid, rid = qr_iniciar()
         print("Escanea el QR con la app móvil de Steam (Steam Guard > Iniciar sesión con QR).")
         mostrar_qr(url)
-        refresco = qr_esperar(cid, rid, en_url=mostrar_qr)
-        token = token_desde_refresco(refresco)
+        refresco, token = qr_esperar(cid, rid, en_url=mostrar_qr)
+        # Steam entrega ya un token de acceso al aprobar; si no, se pide con el de refresco.
+        if not token:
+            token = token_desde_refresco(refresco)
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     if not guardar_refresco(refresco) or not guardar_token(token):
         print("error: no pude guardar la sesión en este equipo", file=sys.stderr)
         return 1
-    print("Sesión guardada. El token se renovará solo cada 24 h.")
+    print("Sesión guardada.")
+    # Comprobación honesta: ¿acepta Steam este token para el grupo familiar?
+    try:
+        url = f"{API}/IFamilyGroupsService/GetFamilyGroupForUser/v1/?" + urllib.parse.urlencode(
+            {"access_token": token})
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as r:
+            grupo = json.load(r).get("response", {}).get("family_groupid")
+        print("Steam acepta el token para el grupo familiar." if grupo
+              else "Steam acepta el token, pero no devuelve grupo familiar.")
+    except urllib.error.HTTPError as e:
+        print(f"Steam rechaza este token para el grupo familiar (HTTP {e.code}).")
+    except Exception as e:
+        print(f"No se pudo comprobar el grupo familiar: {e}")
     return 0
 
 
