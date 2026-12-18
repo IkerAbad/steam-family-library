@@ -3275,11 +3275,9 @@ def guardar_token(token):
 
 def leer_token():
     token = _leer_secreto(ruta_token())
-    if token and not token_caducado(token):
-        return token
-    # Caducado o ausente: si hay sesión por QR guardada, se renueva sola.
-    nuevo = renovar_token_guardado()
-    return nuevo
+    if not token or token_caducado(token):
+        return None
+    return token
 
 
 def olvidar_token():
@@ -3303,14 +3301,10 @@ def leer_clave():
 # ---------- inicio de sesión por QR (sin copiar tokens a mano) ----------
 # Steam retiró en diciembre de 2026 el endpoint que daba el token web. La
 # alternativa es la API de autenticación: se aprueba un QR en la app móvil de
-# Steam, se guarda un token de refresco (dura meses) y con él se pide cada día
-# un token de acceso nuevo. La contraseña nunca pasa por este programa.
-
-def ruta_refresco():
-    """Misma carpeta que el token, fichero aparte."""
-    ruta = ruta_token()
-    return None if ruta is None else ruta.with_name("refresh.bin")
-
+# Steam y Steam entrega un token de acceso de ~24 h. La contraseña nunca pasa
+# por este programa. Con un token de refresco web no se puede pedir otro de
+# acceso (GenerateAccessTokenForApp responde vacío), así que al caducar hay
+# que aprobar otro QR.
 
 def api_post(servicio, campos):
     """POST sin token a la API de autenticación. Devuelve el 'response' o lanza OSError."""
@@ -3337,7 +3331,7 @@ def qr_iniciar():
 
 
 def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
-    """Espera a que el QR se apruebe en el móvil. Devuelve (refresco, acceso).
+    """Espera a que el QR se apruebe en el móvil. Devuelve el token de acceso.
 
     Si Steam renueva el QR mientras tanto, se avisa con `en_url(nueva_url)`.
     """
@@ -3357,46 +3351,9 @@ def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
         if r.get("new_challenge_url") and en_url and time.time() - ultimo > 30:
             ultimo = time.time()
             en_url(r["new_challenge_url"])
-        if r.get("refresh_token"):
-            return r["refresh_token"], r.get("access_token", "")
+        if r.get("access_token"):
+            return r["access_token"]
     raise OSError("el QR no se aprobó a tiempo")
-
-
-def token_desde_refresco(refresco):
-    """Token de acceso (JWT, ~24 h) a partir del token de refresco."""
-    try:
-        sid = steamid_del_token_sin_validar(refresco)
-    except Exception:
-        raise OSError("el token de refresco no es legible") from None
-    r = api_post("GenerateAccessTokenForApp",
-                 {"refresh_token": refresco, "steamid": sid})
-    token = r.get("access_token")
-    if not token:
-        raise OSError("Steam no devolvió un token de acceso")
-    return token
-
-
-def steamid_del_token_sin_validar(jwt):
-    parte = jwt.split(".")[1]
-    parte += "=" * (-len(parte) % 4)
-    return str(json.loads(base64.urlsafe_b64decode(parte))["sub"])
-
-
-def guardar_refresco(refresco):
-    return _guardar_secreto(ruta_refresco(), refresco)
-
-
-def renovar_token_guardado():
-    """Con una sesión por QR guardada, pide un token de acceso nuevo y lo guarda."""
-    refresco = _leer_secreto(ruta_refresco())
-    if not refresco or token_caducado(refresco):
-        return None
-    try:
-        token = token_desde_refresco(refresco)
-    except OSError:
-        return None
-    guardar_token(token)
-    return token
 
 
 def mostrar_qr(url):
@@ -3414,35 +3371,48 @@ def mostrar_qr(url):
 
 
 def iniciar_sesion_qr():
-    """Flujo de línea de comandos: muestra el QR, espera y guarda la sesión."""
+    """Flujo de línea de comandos: muestra el QR, espera y guarda el token."""
     try:
         url, cid, rid = qr_iniciar()
         print("Escanea el QR con la app móvil de Steam (Steam Guard > Iniciar sesión con QR).")
         mostrar_qr(url)
-        refresco, token = qr_esperar(cid, rid, en_url=mostrar_qr)
-        # Steam entrega ya un token de acceso al aprobar; si no, se pide con el de refresco.
-        if not token:
-            token = token_desde_refresco(refresco)
+        token = qr_esperar(cid, rid, en_url=mostrar_qr)
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    if not guardar_refresco(refresco) or not guardar_token(token):
-        print("error: no pude guardar la sesión en este equipo", file=sys.stderr)
+    if not guardar_token(token):
+        print("error: no pude guardar el token en este equipo", file=sys.stderr)
         return 1
-    print("Sesión guardada.")
-    # Comprobación honesta: ¿acepta Steam este token para el grupo familiar?
+    print("Token guardado (dura unas 24 h).")
+    # Comprobación honesta con las mismas llamadas que usa la exportación.
     try:
-        url = f"{API}/IFamilyGroupsService/GetFamilyGroupForUser/v1/?" + urllib.parse.urlencode(
-            {"access_token": token})
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as r:
-            grupo = json.load(r).get("response", {}).get("family_groupid")
-        print("Steam acepta el token para el grupo familiar." if grupo
-              else "Steam acepta el token, pero no devuelve grupo familiar.")
+        fam = api_get_simple("IFamilyGroupsService/GetFamilyGroupForUser/v1", {
+            "access_token": token, "steamid": steamid_del_token_sin_validar(token),
+            "include_family_group_response": "true"})
+        grupo = fam.get("family_groupid")
+        if not grupo:
+            print("Steam acepta el token, pero esta cuenta no tiene grupo familiar.")
+            return 0
+        lib = api_get_simple("IFamilyGroupsService/GetSharedLibraryApps/v1", {
+            "access_token": token, "family_groupid": grupo, "include_own": "true"})
+        print(f"Steam acepta el token: {len(lib.get('apps', []))} apps en la biblioteca familiar.")
     except urllib.error.HTTPError as e:
         print(f"Steam rechaza este token para el grupo familiar (HTTP {e.code}).")
     except Exception as e:
         print(f"No se pudo comprobar el grupo familiar: {e}")
     return 0
+
+
+def api_get_simple(metodo, params):
+    url = f"{API}/{metodo}/?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as r:
+        return json.load(r).get("response", {})
+
+
+def steamid_del_token_sin_validar(jwt):
+    parte = jwt.split(".")[1]
+    parte += "=" * (-len(parte) % 4)
+    return str(json.loads(base64.urlsafe_b64decode(parte))["sub"])
 
 
 def olvidar_clave():
