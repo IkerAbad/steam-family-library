@@ -1,20 +1,72 @@
 # Cambios
 
-## 3.2.0 — 2026-12-18
+## 3.3.0 — 2026-12-26
 
-- Steam retiró en diciembre de 2026 la página que entregaba el token para
-  copiarlo a mano. El programa ahora inicia sesión con un QR aprobado en la app
-  móvil de Steam: botón **Iniciar sesión con QR** en la interfaz y
-  `--login-qr` en la terminal. Tras aprobarlo, comprueba que Steam acepta el
-  token para el grupo familiar.
-- Codificador de QR propio, sin dependencias nuevas. El QR se dibuja en la
-  interfaz (SVG) y en la terminal.
-- Se retiran el marcador «Copiar token» y los enlaces a la página que ya no
-  existe. El token a mano sigue disponible como opción.
-- El token dura unas 24 horas y Steam no permite renovarlo solo con este
-  método: al caducar hay que escanear otro QR.
-- README con guía paso a paso, avisos de seguridad y límites, en español e
-  inglés.
+- **Iniciar sesión con QR**: se aprueba en la app móvil de Steam y la app
+  recibe el token. Sirve en Windows, Linux y macOS, con Steam abierto o cerrado,
+  y sin copiar cookies. En la terminal, `--login-qr`.
+- La lectura del cliente de Steam en Windows y el pegado a mano siguen igual.
+- El QR lo dibuja el propio programa, sin dependencias nuevas.
+- Sin la casilla «recordar», el token del QR se queda en memoria y no se escribe
+  en el disco.
+- `--exportar` sin `--token` usa también el token guardado.
+- El token del QR dura unas 24 horas y Steam no deja renovarlo solo: al caducar
+  se escanea otro.
+
+## 3.2.4 — 2026-12-09
+
+- La página explica el token según el sistema: en Windows sale de la caché del
+  cliente; en Linux y macOS se pega a mano, y el aviso ya no manda abrir Steam
+  cuando no sirve de nada.
+- La guía de instalación de la release menciona el botón de cerrar Steam.
+- Sin cambios en los datos generados.
+
+## 3.2.3 — 2026-12-09
+
+- Corregida la reapertura de Steam al leer el token: con el cliente ya cerrado,
+  el URI `steam://open/main` se perdía y Steam no volvía. Ahora se lanza
+  `steam.exe` desde el registro, que arranca siempre.
+- Probado de punta a punta: cierre en 1,1 s, token leído y guardado, Steam
+  abierto de nuevo en menos de un segundo.
+- La 3.2.2 de PyPI no reabría Steam; usa esta.
+- 174 pruebas comunes, 59 de navegador y 11 de plataforma.
+
+## 3.2.2 — 2026-12-09
+
+- Botón **Cerrar Steam y leer el token** para cuando el fichero está bloqueado:
+  comprueba que no haya un juego abierto, cierra Steam, espera a que suelte el
+  fichero, guarda el token y vuelve a abrir Steam. Un clic, sin copiar cookies.
+- Si hay un juego abierto o Steam no se cierra, no toca nada y lo explica.
+- Sin cambios en los datos generados.
+- 174 pruebas comunes, 59 de navegador y 11 de plataforma.
+
+## 3.2.1 — 2026-12-08
+
+- Con Steam abierto, el cliente bloquea su fichero de cookies y nadie más
+  puede leerlo. La app lo detecta, lo explica y lo reintenta cada minuto: en
+  cuanto se cierra Steam, lee el token, lo guarda y actualiza sola. Si no hay
+  token, el campo de pegado se abre solo.
+- La consola y `--help` salen en inglés por defecto, como la interfaz.
+- Sin cambios en los datos generados.
+- 170 pruebas comunes, 59 de navegador y 11 de plataforma.
+
+## 3.2.0 — 2026-12-08
+
+- El token se lee solo de la sesión del cliente de Steam en Windows: el
+  programa descifra la cookie `steamLoginSecure` del navegador interno
+  (DPAPI + AES-256-GCM, sin dependencias nuevas) y usa el JWT que lleva dentro.
+  Ya no hace falta abrir la página del token ni pegar nada.
+- Se acepta pegado el valor entero de la cookie (`<steamid>||<jwt>`), solo el
+  JWT o el JSON antiguo del endpoint.
+- La interfaz explica de dónde sale el token, quita el marcador «Copiar token»
+  y mueve el pegado manual a un desplegable, solo para Linux, macOS o cuando no
+  se encuentra el cliente. Al olvidar el token, la próxima actualización vuelve
+  a leerlo de Steam.
+- Se elimina el enlace «Renovar token» a `pointssummary/ajaxgetasyncconfig`:
+  ese endpoint ya no devuelve JSON.
+- El token solo se guarda cifrado si la casilla «recordar» está marcada.
+- 169 pruebas comunes, 58 de navegador y 11 de plataforma; la caché de Steam se
+  fabrica en un directorio temporal en las pruebas.
 
 ## 3.1.2 — 2026-11-25
 

@@ -231,11 +231,14 @@ class PruebaErroresComunes(unittest.TestCase):
             sfl.ruta_token = lambda: pathlib.Path(tmp) / "token.bin"
             try:
                 sfl.guardar_token("no.es.un.jwt")
-                estado = sfl.estado_token()
-                self.assertTrue(estado["guardado"])
-                self.assertTrue(estado["caducado"])
-                self.assertEqual(estado["motivo"], "invalido")
-                self.assertIsNone(sfl.leer_token())
+                with mock.patch.object(sfl, "token_del_cliente", return_value=None):
+                    with mock.patch.object(sfl, "_cookies_bloqueadas", return_value=False):
+                        estado = sfl.estado_token()
+                        self.assertTrue(estado["guardado"])
+                        self.assertTrue(estado["caducado"])
+                        self.assertEqual(estado["motivo"], "invalido")
+                        self.assertFalse(estado["bloqueado"])
+                        self.assertIsNone(sfl.leer_token())
             finally:
                 sfl.ruta_token = original
 
@@ -246,11 +249,13 @@ class PruebaErroresComunes(unittest.TestCase):
             ruta.write_bytes(b"\xff\xfe\x00")
             sfl.ruta_token = lambda: ruta
             try:
-                estado = sfl.estado_token()
-                self.assertTrue(estado["guardado"])
-                self.assertTrue(estado["caducado"])
-                self.assertEqual(estado["motivo"], "invalido")
-                self.assertIsNone(sfl.leer_token())
+                with mock.patch.object(sfl, "token_del_cliente", return_value=None):
+                    with mock.patch.object(sfl, "_cookies_bloqueadas", return_value=False):
+                        estado = sfl.estado_token()
+                        self.assertTrue(estado["guardado"])
+                        self.assertTrue(estado["caducado"])
+                        self.assertEqual(estado["motivo"], "invalido")
+                        self.assertIsNone(sfl.leer_token())
             finally:
                 sfl.ruta_token = original
 

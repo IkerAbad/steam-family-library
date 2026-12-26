@@ -10,6 +10,7 @@ Se saltan si Playwright no está instalado:
 import base64
 import csv
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -89,6 +90,10 @@ class PruebaInterfaz(unittest.TestCase):
 
         cls.ruta_original = sfl.ruta_token
         sfl.ruta_token = lambda: cls.datos / "token.bin"
+        cls.cliente_original = sfl.token_del_cliente
+        sfl.token_del_cliente = lambda: None
+        cls.bloqueo_original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: False
 
         sfl.Handler.datos = cls.datos
         cls.cada_original = sfl.Handler.cada
@@ -109,6 +114,8 @@ class PruebaInterfaz(unittest.TestCase):
         sfl.Handler.datos = pathlib.Path(".")
         sfl.Handler.cada = cls.cada_original
         sfl.ruta_token = cls.ruta_original
+        sfl.token_del_cliente = cls.cliente_original
+        sfl._cookies_bloqueadas = cls.bloqueo_original
         cls.tmp.cleanup()
 
     def pagina(self, ruta="/"):
@@ -1041,11 +1048,30 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertTrue(pagina.is_visible("#avisoToken"))
             aviso = pagina.inner_text("#avisoToken")
             self.assertIn("caducado", aviso)
-            self.assertIn("Renovar token", aviso)
-            self.assertEqual(pagina.get_attribute("#renovarToken", "href"), "#")
-            self.assertIn("caducado", pagina.inner_text("#estado"))
+            self.assertIn("QR", aviso)
+            self.assertIn("caducada", pagina.inner_text("#estado"))
+            self.assertFalse(pagina.eval_on_selector("#manual", "d => d.open"))
             self.assertEqual(pagina.evaluate("document.activeElement.id"), "qrIniciar")
         finally:
+            sfl.olvidar_token()
+
+    def test_aviso_token_bloqueado(self):
+        original = sfl._cookies_bloqueadas
+        sfl._cookies_bloqueadas = lambda: True
+        try:
+            sfl.olvidar_token()
+            pagina = self.pagina("/")
+            pagina.wait_for_selector("#avisoToken", state="visible")
+            self.assertIn("bloqueado", pagina.inner_text("#avisoToken"))
+            self.assertTrue(pagina.is_visible("#qrIniciar"))
+            self.assertIn("bloquea", pagina.inner_text("#estado"))
+            if os.name == "nt":
+                self.assertTrue(pagina.is_visible("#leerCliente"))
+                self.assertIn("Cerrar Steam", pagina.inner_text("#leerCliente"))
+            else:
+                self.assertFalse(pagina.is_visible("#leerCliente"))
+        finally:
+            sfl._cookies_bloqueadas = original
             sfl.olvidar_token()
 
     def test_panel_avisa_token_caducado(self):
@@ -1058,8 +1084,7 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertIn("caducado", pagina.inner_text("#tokenAviso"))
             enlaces = pagina.eval_on_selector_all(
                 "#tokenAviso a", "as => as.map(a => a.getAttribute('href'))")
-            self.assertIn("/", enlaces)
-            self.assertFalse(any("ajaxgetasyncconfig" in (e or "") for e in enlaces))
+            self.assertEqual(enlaces, ["/"])
         finally:
             sfl.olvidar_token()
 

@@ -129,7 +129,7 @@ jobs:
             echo "deberia haber fallado sin token" >&2
             exit 1
           fi
-          python steam_families.py --exportar --datos datos 2>&1 | grep -q "falta el token"
+          python steam_families.py --exportar --datos datos 2>&1 | grep -q "no token"
 
       - name: Arranca la interfaz y la sondea
         run: |
