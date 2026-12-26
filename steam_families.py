@@ -42,7 +42,7 @@ from pathlib import Path
 API = "https://api.steampowered.com"
 COMUNIDAD = "https://steamcommunity.com"
 TIENDA = "https://store.steampowered.com"
-VERSION = "3.2.4"
+VERSION = "3.3.0"
 UA = f"steam-family-library/{VERSION}"
 EXCLUDE_REASONS = {
     0: "",
@@ -138,8 +138,8 @@ def api_get(metodo, params, intentos=3):
                 guardado = _leer_secreto(ruta_token())
                 if params.get("access_token") and params["access_token"] == guardado:
                     olvidar_token()
-                pista = tr("\nSteam ha rechazado el token. Abre el cliente de Steam y vuelve a entrar en tu cuenta.",
-                           "\nSteam rejected the token. Open the Steam client and sign in again.")
+                pista = tr("\nSteam ha rechazado el token. Inicia sesión con el QR o vuelve a entrar en el cliente de Steam.",
+                           "\nSteam rejected the token. Sign in with the QR code or sign in again in the Steam client.")
             else:
                 pista = ""
             die(tr(f"{metodo} devolvió HTTP {e.code}\n{cuerpo}{pista}",
@@ -188,8 +188,8 @@ def steamid_del_token(token):
         die(tr("no se pudo leer el contenido del token", "could not read the token contents"))
     exp = claims.get("exp")
     if exp and datetime.now(tz=timezone.utc).timestamp() > exp:
-        die(tr("ese token ya ha caducado. Recarga la página del token para tener uno nuevo",
-               "that token has already expired. Reload the token page to get a new one"))
+        die(tr("ese token ya ha caducado. Inicia sesión de nuevo con el QR (--login-qr)",
+               "that token has already expired. Sign in again with the QR code (--login-qr)"))
     sid = claims.get("sub")
     if not sid:
         die(tr("el token no lleva SteamID", "the token has no SteamID"))
@@ -3581,6 +3581,333 @@ def leer_clave():
     return _leer_secreto(ruta_clave())
 
 
+# ---------- codificador de QR (sin dependencias) ----------
+
+def qr_matriz(texto):
+    """Matriz de un QR (nivel de corrección L, modo byte, versiones 1 a 5).
+
+    Devuelve una lista de filas de booleanos. Sin dependencias.
+    """
+    datos = texto.encode("utf-8")
+    # (versión: bytes de datos, bytes de corrección, centro del patrón de alineación)
+    tabla = {1: (19, 7, None), 2: (34, 10, 18), 3: (55, 15, 22),
+             4: (80, 20, 26), 5: (108, 26, 30)}
+    for ver, (cap, ec, _) in tabla.items():
+        if len(datos) + 2 <= cap:
+            break
+    else:
+        raise ValueError("texto demasiado largo para el QR")
+    cap, ec, alin = tabla[ver]
+    n = 17 + 4 * ver
+
+    bits = "0100" + format(len(datos), "08b") + "".join(format(b, "08b") for b in datos)
+    bits += "0" * min(4, cap * 8 - len(bits))
+    bits += "0" * (-len(bits) % 8)
+    cw = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)]
+    for i in range(cap - len(cw)):
+        cw.append(0xEC if i % 2 == 0 else 0x11)
+
+    exp, log = [0] * 512, [0] * 256
+    x = 1
+    for i in range(255):
+        exp[i], log[x] = x, i
+        x <<= 1
+        if x & 0x100:
+            x ^= 0x11D
+    for i in range(255, 512):
+        exp[i] = exp[i - 255]
+
+    def mul(a, b):
+        return 0 if not a or not b else exp[log[a] + log[b]]
+
+    gen = [1]
+    for i in range(ec):
+        nuevo = [0] * (len(gen) + 1)
+        for j, c in enumerate(gen):
+            nuevo[j] ^= c
+            nuevo[j + 1] ^= mul(c, exp[i])
+        gen = nuevo
+    resto = list(cw) + [0] * ec
+    for i in range(len(cw)):
+        f = resto[i]
+        if f:
+            for j, g in enumerate(gen):
+                resto[i + j] ^= mul(g, f)
+    palabras = cw + resto[len(cw):]
+    flujo = "".join(format(b, "08b") for b in palabras)
+
+    m = [[None] * n for _ in range(n)]
+
+    def poner(r, c, v):
+        if 0 <= r < n and 0 <= c < n:
+            m[r][c] = v
+
+    def buscador(r0, c0):
+        for dr in range(-1, 8):
+            for dc in range(-1, 8):
+                dentro = 0 <= dr <= 6 and 0 <= dc <= 6
+                borde = dr in (0, 6) or dc in (0, 6)
+                centro = 2 <= dr <= 4 and 2 <= dc <= 4
+                poner(r0 + dr, c0 + dc, bool(dentro and (borde or centro)))
+
+    buscador(0, 0)
+    buscador(0, n - 7)
+    buscador(n - 7, 0)
+    for i in range(8, n - 8):
+        m[6][i] = m[i][6] = (i % 2 == 0)
+    if alin:
+        for dr in range(-2, 3):
+            for dc in range(-2, 3):
+                m[alin + dr][alin + dc] = max(abs(dr), abs(dc)) != 1
+    m[n - 8][8] = True
+    reservado = [[m[r][c] is not None for c in range(n)] for r in range(n)]
+    for i in range(9):
+        for r, c in ((8, i), (i, 8)):
+            reservado[r][c] = True
+    for i in range(8):
+        reservado[8][n - 1 - i] = True
+        reservado[n - 1 - i][8] = True
+
+    # colocación en zigzag desde la esquina inferior derecha
+    k = 0
+    c = n - 1
+    arriba = True
+    while c > 0:
+        if c == 6:
+            c -= 1
+        filas = range(n - 1, -1, -1) if arriba else range(n)
+        for r in filas:
+            for cc in (c, c - 1):
+                if not reservado[r][cc]:
+                    v = k < len(flujo) and flujo[k] == "1"
+                    k += 1
+                    m[r][cc] = v ^ ((r + cc) % 2 == 0)  # máscara 0
+        arriba = not arriba
+        c -= 2
+
+    # información de formato: nivel L (01), máscara 0
+    dato = (0b01 << 3) | 0
+    resto_f = dato << 10
+    for i in range(14, 9, -1):
+        if resto_f >> i & 1:
+            resto_f ^= 0x537 << (i - 10)
+    fmt = ((dato << 10) | resto_f) ^ 0x5412
+    bit = lambda i: bool(fmt >> i & 1)
+    for i in range(6):
+        m[i][8] = bit(i)
+    m[7][8], m[8][8], m[8][7] = bit(6), bit(7), bit(8)
+    for i in range(9, 15):
+        m[8][14 - i] = bit(i)
+    for i in range(8):
+        m[8][n - 1 - i] = bit(i)
+    for i in range(8, 15):
+        m[n - 15 + i][8] = bit(i)
+    return [[bool(v) for v in fila] for fila in m]
+
+
+def qr_svg(texto, modulo=6, margen=4):
+    """El QR como SVG en una sola ruta (blanco y negro, listo para incrustar)."""
+    m = qr_matriz(texto)
+    n = len(m)
+    lado = (n + 2 * margen) * modulo
+    trazos = []
+    for r, fila in enumerate(m):
+        c = 0
+        while c < n:
+            if fila[c]:
+                ini = c
+                while c < n and fila[c]:
+                    c += 1
+                trazos.append(f"M{(ini + margen) * modulo} {(r + margen) * modulo}"
+                              f"h{(c - ini) * modulo}v{modulo}h-{(c - ini) * modulo}z")
+            else:
+                c += 1
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {lado} {lado}" '
+            f'width="{lado}" height="{lado}" role="img" aria-label="QR">'
+            f'<rect width="100%" height="100%" fill="#fff"/>'
+            f'<path d="{"".join(trazos)}" fill="#000"/></svg>')
+
+
+# ---------- inicio de sesión por QR (sin copiar tokens a mano) ----------
+# Steam retiró en diciembre de 2026 el endpoint que daba el token web. La
+# alternativa es la API de autenticación: se aprueba un QR en la app móvil de
+# Steam y Steam entrega un token de acceso de ~24 h. La contraseña nunca pasa
+# por este programa. Con un token de refresco web no se puede pedir otro de
+# acceso (GenerateAccessTokenForApp responde vacío), así que al caducar hay
+# que aprobar otro QR.
+
+def api_post(servicio, campos):
+    """POST sin token a la API de autenticación. Devuelve el 'response' o lanza OSError."""
+    url = f"{API}/IAuthenticationService/{servicio}/v1/"
+    datos = urllib.parse.urlencode(campos).encode()
+    req = urllib.request.Request(url, data=datos, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.load(resp).get("response", {})
+    except urllib.error.HTTPError as e:
+        raise OSError(f"{servicio} devolvió HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+        raise OSError(f"{servicio}: {getattr(e, 'reason', e)}") from None
+
+
+def qr_iniciar():
+    """Pide a Steam un QR. Devuelve (url_del_qr, client_id, request_id)."""
+    r = api_post("BeginAuthSessionViaQR", {
+        "device_friendly_name": "Steam Families", "platform_type": 2,
+        "website_id": "Store"})
+    if not r.get("challenge_url") or not r.get("client_id") or not r.get("request_id"):
+        raise OSError(tr("Steam no devolvió un QR válido",
+                         "Steam did not return a valid QR code"))
+    return r["challenge_url"], r["client_id"], r["request_id"]
+
+
+def qr_esperar(client_id, request_id, espera=180, intervalo=5, en_url=None):
+    """Espera a que el QR se apruebe en el móvil. Devuelve el token de acceso.
+
+    Si Steam renueva el QR mientras tanto, se avisa con `en_url(nueva_url)`.
+    """
+    limite = time.time() + espera
+    ultimo = time.time()
+    while time.time() < limite:
+        time.sleep(intervalo)
+        try:
+            r = api_post("PollAuthSessionStatus",
+                         {"client_id": client_id, "request_id": request_id})
+        except OSError:
+            # Un corte de red pasajero no debe tumbar la espera del QR.
+            continue
+        if r.get("new_client_id"):
+            client_id = r["new_client_id"]
+        # Steam manda un QR nuevo casi en cada consulta; se enseña como mucho cada 30 s.
+        if r.get("new_challenge_url") and en_url and time.time() - ultimo > 30:
+            ultimo = time.time()
+            en_url(r["new_challenge_url"])
+        if r.get("access_token"):
+            return r["access_token"]
+    raise OSError(tr("el QR no se aprobó a tiempo",
+                         "the QR code was not approved in time"))
+
+
+def qr_texto(url):
+    """El QR como texto con bloques de medio carácter, para la terminal."""
+    m = qr_matriz(url)
+    n = len(m)
+    borde = [[False] * (n + 4) for _ in range(2)]
+    fil = borde + [[False] * 2 + f + [False] * 2 for f in m] + borde
+    if len(fil) % 2:
+        fil.append([False] * (n + 4))
+    out = []
+    for r in range(0, len(fil), 2):
+        out.append("".join(
+            {(False, False): " ", (True, False): "\u2580",
+             (False, True): "\u2584", (True, True): "\u2588"}[(fil[r][c], fil[r + 1][c])]
+            for c in range(n + 4)))
+    return "\n".join(out)
+
+
+def mostrar_qr(url):
+    """Dibuja el QR en la terminal y deja la dirección debajo, por si no se ve bien."""
+    try:
+        print(qr_texto(url))
+    except ValueError:
+        pass
+    print(url)
+
+
+_QR = {"estado": "inactivo", "svg": "", "mensaje": ""}
+# Token de un QR aprobado sin «recordar»: vive solo aquí, hasta cerrar el programa.
+_TOKEN_SESION = {"valor": ""}
+_QR_CANDADO = threading.Lock()
+
+
+def qr_sesion_iniciar(guardar=True):
+    """Arranca el inicio de sesión por QR en segundo plano, para la interfaz web.
+
+    Con `guardar=False` el token no toca el disco: se queda en memoria.
+    """
+    with _QR_CANDADO:
+        if _QR["estado"] == "esperando":
+            return
+        _QR.update(estado="esperando", svg="", mensaje="")
+
+    def dibuja(url):
+        if not url.startswith("https://s.team/"):
+            raise OSError(tr("Steam devolvió una dirección inesperada",
+                         "Steam returned an unexpected address"))
+        _QR["svg"] = qr_svg(url)
+
+    def trabajo():
+        try:
+            url, cid, rid = qr_iniciar()
+            dibuja(url)
+            token = qr_esperar(cid, rid, espera=300, en_url=dibuja)
+            if not guardar:
+                _TOKEN_SESION["valor"] = token
+            elif guardar_token(token):
+                _TOKEN_SESION["valor"] = ""
+            else:
+                raise OSError(tr("no pude guardar el token en este equipo",
+                         "could not store the token on this computer"))
+            _QR.update(estado="ok", svg="", mensaje="")
+        except (OSError, ValueError) as e:
+            _QR.update(estado="error", svg="", mensaje=str(e))
+
+    threading.Thread(target=trabajo, daemon=True).start()
+
+
+def iniciar_sesion_qr():
+    """Flujo de línea de comandos: muestra el QR, espera y guarda el token."""
+    try:
+        url, cid, rid = qr_iniciar()
+        print(tr("Escanea el QR con la app móvil de Steam (Steam Guard > Iniciar sesión con QR).",
+                 "Scan the QR code with the Steam mobile app (Steam Guard). Approve only this code."))
+        mostrar_qr(url)
+        token = qr_esperar(cid, rid, en_url=mostrar_qr)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if not guardar_token(token):
+        print(tr("error: no pude guardar el token en este equipo",
+                 "error: could not store the token on this computer"), file=sys.stderr)
+        return 1
+    print(tr("Token guardado (dura unas 24 h).",
+                 "Token stored (it lasts about 24 h)."))
+    # Comprobación honesta con las mismas llamadas que usa la exportación.
+    try:
+        fam = api_get_simple("IFamilyGroupsService/GetFamilyGroupForUser/v1", {
+            "access_token": token, "steamid": steamid_del_token_sin_validar(token),
+            "include_family_group_response": "true"})
+        grupo = fam.get("family_groupid")
+        if not grupo:
+            print(tr("Steam acepta el token, pero esta cuenta no tiene grupo familiar.",
+                 "Steam accepts the token, but this account has no family group."))
+            return 0
+        lib = api_get_simple("IFamilyGroupsService/GetSharedLibraryApps/v1", {
+            "access_token": token, "family_groupid": grupo, "include_own": "true"})
+        n = len(lib.get("apps", []))
+        print(tr(f"Steam acepta el token: {n} apps en la biblioteca familiar.",
+                 f"Steam accepts the token: {n} apps in the family library."))
+    except urllib.error.HTTPError as e:
+        print(tr(f"Steam rechaza este token para el grupo familiar (HTTP {e.code}).",
+                 f"Steam rejects this token for the family group (HTTP {e.code})."))
+    except Exception as e:
+        print(tr(f"No se pudo comprobar el grupo familiar: {e}",
+                 f"Could not check the family group: {e}"))
+    return 0
+
+
+def api_get_simple(metodo, params):
+    url = f"{API}/{metodo}/?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as r:
+        return json.load(r).get("response", {})
+
+
+def steamid_del_token_sin_validar(jwt):
+    parte = jwt.split(".")[1]
+    parte += "=" * (-len(parte) % 4)
+    return str(json.loads(base64.urlsafe_b64decode(parte))["sub"])
+
+
 def olvidar_clave():
     _olvidar_secreto(ruta_clave())
 
@@ -3810,6 +4137,9 @@ class Handler(BaseHTTPRequestHandler):
         if pedida == "/api/token":
             self._enviar(200, dict(estado_token(), ok=True))
             return
+        if pedida == "/api/qr":
+            self._enviar(200, dict(_QR, ok=True))
+            return
         if pedida == "/api/clave":
             self._enviar(200, {"ok": True, "guardada": bool(leer_clave())})
             return
@@ -3934,6 +4264,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         idioma(cuerpo.get("idioma"))
 
+        if self.path == "/api/qr/iniciar":
+            qr_sesion_iniciar(bool(cuerpo.get("guardar", True)))
+            self._enviar(200, {"ok": True})
+            return
+
         if self.path == "/api/leer-cliente":
             self._leer_cliente()
             return
@@ -3943,31 +4278,31 @@ class Handler(BaseHTTPRequestHandler):
             token = normaliza_token(str(cuerpo.get("token") or ""))
             if not token:
                 # La página ya no recibe el token: si está guardado, se usa aquí.
-                token = leer_token() or ""
+                token = _TOKEN_SESION["valor"] or leer_token() or ""
             if not token:
                 caducado = bool(guardado) and token_caducado(guardado)
                 if _cookies_bloqueadas():
                     codigo = "token_bloqueado"
                     error = tr(
-                        "Steam tiene bloqueado su fichero de cookies mientras está abierto. Ciérralo un momento y vuelve a pulsar Actualizar, o pega el token a mano",
-                        "Steam keeps its cookie file locked while it is open. Close it for a moment and press Update again, or paste the token by hand",
+                        "Steam tiene bloqueado su fichero de cookies mientras está abierto. Inicia sesión con el QR, o ciérralo un momento y vuelve a pulsar Actualizar",
+                        "Steam keeps its cookie file locked while it is open. Sign in with the QR code, or close it for a moment and press Update again",
                     )
                 else:
                     codigo = "token_caducado" if caducado else "token_ausente"
                     if os.name != "nt":
                         error = tr(
-                            "no hay token: pégalo a mano. En este sistema no se puede leer la sesión del cliente de Steam.",
-                            "there is no token: paste it by hand. This system cannot read the Steam client session.",
+                            "no hay token: inicia sesión con el QR o pega uno a mano",
+                            "there is no token: sign in with the QR code or paste one by hand",
                         )
                     elif caducado:
                         error = tr(
-                            "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta, o pega un token a mano",
-                            "the stored session has expired and the Steam client has no fresh one. Open Steam and sign in, or paste a token by hand",
+                            "la sesión guardada ha caducado y el cliente de Steam no tiene otra. Inicia sesión con el QR o pega un token a mano",
+                            "the stored session has expired and the Steam client has no fresh one. Sign in with the QR code or paste a token by hand",
                         )
                     else:
                         error = tr(
-                            "no hay token: abre el cliente de Steam y entra en tu cuenta, o pega uno a mano",
-                            "there is no token: open the Steam client and sign in, or paste one by hand",
+                            "no hay token: inicia sesión con el QR o pega uno a mano",
+                            "there is no token: sign in with the QR code or paste one by hand",
                         )
                 self._enviar(400, {"ok": False, "codigo": codigo, "error": error})
                 return
@@ -3982,9 +4317,10 @@ class Handler(BaseHTTPRequestHandler):
                 )})
                 return
             if token_caducado(token):
+                _TOKEN_SESION["valor"] = ""
                 self._enviar(400, {"ok": False, "codigo": "token_caducado", "error": tr(
-                    "ese token ya ha caducado. Abre el cliente de Steam y entra en tu cuenta para tener uno nuevo",
-                    "that token has already expired. Open the Steam client and sign in to get a new one",
+                    "ese token ya ha caducado. Inicia sesión con el QR para tener uno nuevo",
+                    "that token has already expired. Sign in with the QR code to get a new one",
                 )})
                 return
             api_key = str(cuerpo.get("api_key") or "").strip()
@@ -4047,6 +4383,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/olvidar":
             olvidar_token()
+            _TOKEN_SESION["valor"] = ""
             olvidar_clave()
             self._enviar(200, {"ok": True})
             return
@@ -4146,10 +4483,16 @@ html[data-tema="claro"] .nota { background:#fdf6e3; border-color:#e5c98a; color:
   <section class="paso">
     <h2 data-t="paso1">Paso 1 · Steam</h2>
     <p style="margin:0 0 10px" data-th="paso1Texto">
-      Abre el cliente de Steam y entra en tu cuenta. El programa lee de ahí el
-      token de la sesión y no hay que copiar nada.
+      Pulsa el botón y escanea el QR con la app móvil de Steam. La contraseña no pasa por este programa.
     </p>
-    <details>
+    <div class="fila">
+      <button id="qrIniciar" type="button" data-t="qrBoton">Iniciar sesión con QR</button>
+    </div>
+    <div id="qrCaja" hidden style="margin-top:12px">
+      <div id="qrImagen" style="max-width:240px;border-radius:6px;overflow:hidden"></div>
+      <p id="qrTexto" style="color:var(--suave);font-size:13px;margin:8px 0" role="status"></p>
+    </div>
+    <details style="margin-top:12px">
       <summary data-t="porQue">¿De dónde sale el token?</summary>
       <ol>
         <li data-t="porQue1">Steam guarda la sesión de su navegador interno en una cookie llamada <code>steamLoginSecure</code>.</li>
@@ -4163,6 +4506,7 @@ html[data-tema="claro"] .nota { background:#fdf6e3; border-color:#e5c98a; color:
     <h2 data-t="paso2">Paso 2 · Actualiza</h2>
     <div id="avisoToken" role="alert" hidden>
       <span id="avisoTokenTexto"></span>
+      <a id="renovarToken" href="#" data-t="renovarToken">Iniciar sesión con QR</a>
       <button id="leerCliente" type="button" data-t="leerCliente" hidden>Cerrar Steam y leer el token</button>
     </div>
     <div class="fila">
@@ -4234,12 +4578,17 @@ html[data-tema="claro"] .nota { background:#fdf6e3; border-color:#e5c98a; color:
 const TEXTOS = {
   es: {
     sub: "Exporta tu biblioteca familiar, separa lo que te prestan y detecta qué ha entrado nuevo.",
-    paso1: "Paso 1 · Steam",
-    paso1Texto: 'En Windows, el programa saca el token de la sesión del cliente de Steam cuando está cerrado, y lo guarda 24 horas. En Linux y macOS, o si no encuentra el cliente, se pega a mano.',
+    qrBoton: 'Iniciar sesión con QR',
+    renovarToken: 'Iniciar sesión con QR',
+    qrPreparando: 'Pidiendo el QR a Steam…',
+    qrEscanea: 'Escanéalo con la app móvil de Steam. Aprueba solo el código que ves aquí.',
+    qrFallo: 'No se pudo iniciar sesión.',
+    paso1: 'Paso 1 · Inicia sesión con Steam',
+    paso1Texto: 'Pulsa el botón y escanea el QR con la app móvil de Steam (<b>Steam Guard</b>). La contraseña no pasa por este programa. En Windows, si Steam está cerrado, la app usa la sesión del cliente y no hace falta el QR.',
     porQue: "¿De dónde sale el token?",
-    porQue1: "Steam guarda la sesión de su navegador interno en una cookie llamada <code>steamLoginSecure</code>.",
-    porQue2: "El programa descifra esa cookie en tu equipo con la clave de Windows y usa el JWT que lleva dentro.",
-    porQue3: "El fichero solo se puede leer con Steam cerrado. El JWT caduca en unas 24 horas y queda guardado hasta entonces.",
+    porQue1: 'Con el QR, Steam entrega el token al aprobarlo en el móvil. Funciona en Windows, Linux y macOS, con Steam abierto o cerrado.',
+    porQue2: 'En Windows, la app también puede leerlo de la cookie <code>steamLoginSecure</code> del cliente: la descifra en tu equipo con la clave de Windows. Solo con Steam cerrado.',
+    porQue3: 'El token caduca en unas 24 horas. Steam no deja renovarlo solo por QR: al caducar se escanea otro.',
     paso2: "Paso 2 · Actualiza",
     tokenPlaceholder: "steamLoginSecure, o solo la parte de después de ||",
     tokenEtiqueta: "Token de Steam",
@@ -4296,16 +4645,16 @@ const TEXTOS = {
     portapapelesNo: "El navegador no deja leer el portapapeles. Pega con Ctrl+V.",
     portapapelesVacio: "El portapapeles está vacío.",
     pegado: "Token pegado. Pulsa Actualizar.",
-    faltaToken: "Abre el cliente de Steam y entra en tu cuenta, o pega un token a mano. Después pulsa Actualizar.",
-    faltaTokenOtro: "Pega el token a mano: en este sistema no se puede leer de Steam. Después pulsa Actualizar.",
-    tokenCaducadoAviso: "La sesión guardada ha caducado y el cliente de Steam no tiene otra. Abre Steam y entra en tu cuenta.",
-    tokenInvalidoAviso: "El token guardado no se puede leer. Abre el cliente de Steam y entra en tu cuenta, o pega uno nuevo.",
-    tokenBloqueadoAviso: "Steam tiene bloqueado su fichero de cookies mientras está abierto. Ciérralo un momento y la app lo leerá sola, o pega el token a mano debajo.",
-    tokenCaducaPronto: "La sesión caduca pronto: quedan %n% h. Al cerrar Steam, la app la renueva sola.",
-    tokenCaducaMenos: "La sesión caduca en menos de una hora. Al cerrar Steam, la app la renueva sola.",
+    faltaToken: 'Inicia sesión con el QR y la app se actualiza sola.',
+    faltaTokenOtro: 'Inicia sesión con el QR y la app se actualiza sola.',
+    tokenCaducadoAviso: 'La sesión guardada ha caducado. Inicia sesión de nuevo con el QR.',
+    tokenInvalidoAviso: 'El token guardado no se puede leer. Inicia sesión de nuevo con el QR.',
+    tokenBloqueadoAviso: 'Steam tiene bloqueado su fichero de cookies mientras está abierto. Inicia sesión con el QR sin cerrar nada, o cierra Steam un momento y la app lo leerá sola.',
+    tokenCaducaPronto: 'La sesión caduca pronto: quedan %n% h. Puedes renovarla ya con el QR.',
+    tokenCaducaMenos: 'La sesión caduca en menos de una hora. Puedes renovarla ya con el QR.',
     caducoEl: "Caducó el",
-    tokenCaducadoEstado: "Sesión caducada. Abre el cliente de Steam y entra en tu cuenta.",
-    tokenInvalidoEstado: "El token guardado no es válido. Abre el cliente de Steam o pega uno nuevo.",
+    tokenCaducadoEstado: 'Sesión caducada. Inicia sesión con el QR.',
+    tokenInvalidoEstado: 'El token guardado no es válido. Inicia sesión con el QR.',
     tokenBloqueadoEstado: "Falta el token: Steam bloquea su fichero mientras está abierto.",
     guardadoActualizando: "Actualizando con la sesión de Steam…",
     consultando: "Consultando Steam. La primera vez tarda unos segundos más porque busca los nombres de los miembros…",
@@ -4324,12 +4673,17 @@ const TEXTOS = {
   },
   en: {
     sub: "Export your family library, split what is shared with you and spot what is new.",
-    paso1: "Step 1 · Steam",
-    paso1Texto: 'On Windows, the program takes the token from the Steam client session while the client is closed and stores it for 24 hours. On Linux and macOS, or when the client is not found, the token is pasted by hand.',
+    qrBoton: 'Sign in with QR',
+    renovarToken: 'Sign in with QR',
+    qrPreparando: 'Asking Steam for the QR code…',
+    qrEscanea: 'Scan it with the Steam mobile app. Approve only the code you see here.',
+    qrFallo: 'Could not sign in.',
+    paso1: 'Step 1 · Sign in with Steam',
+    paso1Texto: 'Press the button and scan the QR with the Steam mobile app (<b>Steam Guard</b>). Your password never goes through this program. On Windows, if Steam is closed, the app uses the client session and the QR is not needed.',
     porQue: "Where does the token come from?",
-    porQue1: "Steam keeps the session of its built-in browser in a cookie called <code>steamLoginSecure</code>.",
-    porQue2: "The program decrypts that cookie on your computer with the Windows key and uses the JWT inside.",
-    porQue3: "The file can only be read while Steam is closed. The JWT expires after about 24 hours and stays stored until then.",
+    porQue1: 'With the QR, Steam hands over the token when you approve it on your phone. It works on Windows, Linux and macOS, with Steam open or closed.',
+    porQue2: 'On Windows, the app can also read it from the client cookie <code>steamLoginSecure</code>: it is decrypted on your computer with the Windows key. Only while Steam is closed.',
+    porQue3: 'The token expires after about 24 hours. Steam does not allow renewing it automatically through the QR: when it expires, you scan another one.',
     paso2: "Step 2 · Update",
     tokenPlaceholder: "steamLoginSecure, or just the part after ||",
     tokenEtiqueta: "Steam token",
@@ -4386,16 +4740,16 @@ const TEXTOS = {
     portapapelesNo: "The browser will not let us read the clipboard. Paste with Ctrl+V.",
     portapapelesVacio: "The clipboard is empty.",
     pegado: "Token pasted. Press Update.",
-    faltaToken: "Open the Steam client and sign in, or paste a token by hand. Then press Update.",
-    faltaTokenOtro: "Paste the token by hand: this system cannot read it from Steam. Then press Update.",
-    tokenCaducadoAviso: "The stored session has expired and the Steam client has no fresh one. Open Steam and sign in.",
-    tokenInvalidoAviso: "The stored token cannot be read. Open the Steam client and sign in, or paste a new one.",
-    tokenBloqueadoAviso: "Steam keeps its cookie file locked while it is open. Close it for a moment and the app will read it, or paste the token by hand below.",
-    tokenCaducaPronto: "The session expires soon: %n% h left. When Steam closes, the app renews it by itself.",
-    tokenCaducaMenos: "The session expires in less than an hour. When Steam closes, the app renews it by itself.",
+    faltaToken: 'Sign in with the QR code and the app updates by itself.',
+    faltaTokenOtro: 'Sign in with the QR code and the app updates by itself.',
+    tokenCaducadoAviso: 'The stored session has expired. Sign in again with the QR code.',
+    tokenInvalidoAviso: 'The stored token cannot be read. Sign in again with the QR code.',
+    tokenBloqueadoAviso: 'Steam keeps its cookie file locked while it is open. Sign in with the QR code without closing anything, or close Steam for a moment and the app will read it.',
+    tokenCaducaPronto: 'The session expires soon: %n% h left. You can renew it now with the QR code.',
+    tokenCaducaMenos: 'The session expires in less than an hour. You can renew it now with the QR code.',
     caducoEl: "Expired on",
-    tokenCaducadoEstado: "Session expired. Open the Steam client and sign in.",
-    tokenInvalidoEstado: "The stored token is not valid. Open the Steam client or paste a new one.",
+    tokenCaducadoEstado: 'Session expired. Sign in with the QR code.',
+    tokenInvalidoEstado: 'The stored token is not valid. Sign in with the QR code.',
     tokenBloqueadoEstado: "Token missing: Steam locks its file while it is open.",
     guardadoActualizando: "Updating with the Steam session…",
     consultando: "Asking Steam. The first time takes a few seconds longer while it looks up member names…",
@@ -4702,15 +5056,14 @@ async function cargar() {
   } catch (e) {}
 }
 
-function abreManual() {
-  const caja = $("manual");
-  if (caja) caja.open = true;
-  $("token").focus();
+function pideSesion() {
+  // La vía principal es el QR; el pegado a mano sigue plegado debajo.
+  $("qrIniciar").focus();
 }
 
 async function lanzar(auto) {
   const token = $("token").value.trim();
-  if (!token && !HAY_TOKEN) { ponEstado(CERRAR_STEAM ? "faltaToken" : "faltaTokenOtro"); abreManual(); return; }
+  if (!token && !HAY_TOKEN) { ponEstado(CERRAR_STEAM ? "faltaToken" : "faltaTokenOtro"); pideSesion(); return; }
   $("lanzar").disabled = true;
   OCUPADO = true;
   ponEstado(auto ? "guardadoActualizando" : "consultando");
@@ -4732,20 +5085,20 @@ async function lanzar(auto) {
           caducado: true,
           motivo: d.codigo === "token_invalido" ? "invalido" : "caducado"
         });
-        abreManual();
+        pideSesion();
       } else if (d.codigo === "token_bloqueado") {
         HAY_TOKEN = false;
         BLOQUEADO = true;
         muestraAvisoToken({bloqueado: true});
-        abreManual();
+        pideSesion();
       } else if (d.codigo === "token_ausente") {
-        abreManual();
+        pideSesion();
       }
       return;
     }
     if (!$("recordar").checked) {
       $("token").value = "";
-      HAY_TOKEN = false;
+      HAY_TOKEN = TOKEN_SESION;
     } else {
       HAY_TOKEN = true;
     }
@@ -4773,11 +5126,64 @@ $("token").addEventListener("keydown", e => {
   }
 });
 
+let QRSONDEO = null;
+let QRGUARDA = true;
+let TOKEN_SESION = false;
+async function qrInicia() {
+  $("qrIniciar").disabled = true;
+  QRGUARDA = $("recordar").checked;
+  $("qrCaja").hidden = false;
+  $("qrImagen").innerHTML = "";
+  $("qrTexto").textContent = T("qrPreparando");
+  try {
+    await fetch("/api/qr/iniciar", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({idioma: IDIOMA, guardar: QRGUARDA})});
+  } catch (e) {}
+  if (QRSONDEO) clearInterval(QRSONDEO);
+  QRSONDEO = setInterval(qrSondea, 2000);
+  qrSondea();
+}
+
+async function qrSondea() {
+  try {
+    const r = await fetch("/api/qr");
+    const d = await r.json();
+    if (d.estado === "esperando") {
+      if (d.svg) $("qrImagen").innerHTML = d.svg;
+      $("qrTexto").textContent = T("qrEscanea");
+      return;
+    }
+    clearInterval(QRSONDEO);
+    QRSONDEO = null;
+    $("qrIniciar").disabled = false;
+    $("qrImagen").innerHTML = "";
+    if (d.estado === "ok") {
+      $("qrCaja").hidden = true;
+      HAY_TOKEN = true;
+      TOKEN_SESION = !QRGUARDA;
+      $("recordar").checked = QRGUARDA;
+      muestraAvisoToken({guardado: false});
+      await lanzar(true);
+    } else if (d.estado === "error") {
+      $("qrTexto").textContent = T("qrFallo") + (d.mensaje ? " (" + d.mensaje + ")" : "");
+    } else {
+      $("qrCaja").hidden = true;
+    }
+  } catch (e) {}
+}
+
+$("qrIniciar").addEventListener("click", qrInicia);
+$("renovarToken").addEventListener("click", e => {
+  e.preventDefault();
+  qrInicia();
+  $("qrIniciar").scrollIntoView({behavior: "smooth", block: "center"});
+});
+
 $("olvidar").addEventListener("click", async e => {
   e.preventDefault();
   try { await fetch("/api/olvidar", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch (x) {}
   $("token").value = "";
   HAY_TOKEN = false;
+  TOKEN_SESION = false;
   muestraAvisoToken({guardado: false});
   ponEstado("olvidado");
 });
@@ -4801,11 +5207,11 @@ async function arranque() {
     if (d && d.bloqueado) {
       HAY_TOKEN = false;
       ponEstado("tokenBloqueadoEstado");
-      abreManual();
+      pideSesion();
     } else if (d && d.guardado && d.caducado) {
       HAY_TOKEN = false;
       ponEstado(d.motivo === "invalido" ? "tokenInvalidoEstado" : "tokenCaducadoEstado");
-      abreManual();
+      pideSesion();
     } else if (d && d.guardado) {
       HAY_TOKEN = true;
       $("recordar").checked = true;
@@ -4873,7 +5279,9 @@ def main(argv=None):
     p.add_argument("--datos", default=".",
                    help="data folder (the current one by default)")
     p.add_argument("--token", default="",
-                   help="Steam session token; otherwise it is read from the Steam client")
+                   help="Steam session token; otherwise the stored one or the Steam client session")
+    p.add_argument("--login-qr", action="store_true",
+                   help="sign in by approving a QR code in the Steam mobile app")
     p.add_argument("--api-key", default="",
                    help="optional Steam API key for member names")
     p.add_argument("--exportar", action="store_true",
@@ -4901,6 +5309,9 @@ def main(argv=None):
         except Exception:
             pass
 
+    if args.login_qr:
+        return iniciar_sesion_qr()
+
     if args.panel:
         try:
             datos = carpeta(args.datos)
@@ -4922,17 +5333,17 @@ def main(argv=None):
     token = normaliza_token(args.token or os.environ.get("STEAM_WEBAPI_TOKEN", ""))
     if args.exportar or token:
         if not token:
-            token = token_del_cliente() or ""
+            token = leer_token() or ""
         if not token:
             if _cookies_bloqueadas():
                 print(tr("error: Steam tiene bloqueado su fichero de cookies mientras está abierto. "
-                         "Ciérralo un momento o pasa --token.",
+                         "Inicia sesión con --login-qr, ciérralo un momento o pasa --token.",
                          "error: Steam locks its cookie file while it is open. "
-                         "Close it for a moment or pass --token."), file=sys.stderr)
+                         "Sign in with --login-qr, close it for a moment or pass --token."), file=sys.stderr)
             else:
-                print(tr("error: no hay token. Abre el cliente de Steam y entra en tu cuenta, "
+                print(tr("error: no hay token. Inicia sesión con --login-qr "
                          "o pasa --token.",
-                         "error: no token. Open the Steam client and sign in, or pass --token."),
+                         "error: no token. Sign in with --login-qr or pass --token."),
                       file=sys.stderr)
             return 1
         candado = None

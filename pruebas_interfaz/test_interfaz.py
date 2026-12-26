@@ -973,6 +973,71 @@ class PruebaInterfaz(unittest.TestCase):
             "#historialTabla tbody td:first-child",
             "td => td.scrollWidth <= td.clientWidth + 1"))
 
+    def test_inicio_de_sesion_con_qr(self):
+        """El botón pide el QR, lo dibuja y, al aprobarlo, guarda el token."""
+        self._entra_con_qr(recordar=True)
+
+    def test_qr_sin_recordar_no_escribe_el_token(self):
+        self._entra_con_qr(recordar=False)
+
+    def _entra_con_qr(self, recordar):
+        import time
+        carga = base64.urlsafe_b64encode(json.dumps(
+            {"sub": "76561198000000000", "exp": time.time() + 86400}).encode()).decode().rstrip("=")
+        jwt = "x." + carga + "." + "y" * 43
+        sondeos = {"n": 0}
+
+        def falso_post(servicio, campos):
+            if servicio == "BeginAuthSessionViaQR":
+                return {"challenge_url": "https://s.team/q/1/123456789",
+                        "client_id": "1", "request_id": "r"}
+            sondeos["n"] += 1
+            return {"access_token": jwt} if sondeos["n"] >= 3 else {}
+
+        def sin_red(*a, **k):
+            # Tras aprobar, la página actualiza sola: que no llegue a Steam de verdad.
+            raise sfl.die("sin red en la prueba")
+
+        post_original, esperar_original = sfl.api_post, sfl.qr_esperar
+        get_original = sfl.api_get
+        sfl.api_get = sin_red
+        sfl.api_post = falso_post
+        sfl.qr_esperar = lambda c, r, espera=300, intervalo=5, en_url=None: esperar_original(
+            c, r, espera=espera, intervalo=0.3, en_url=en_url)
+        sfl._QR.update(estado="inactivo", svg="", mensaje="")
+        try:
+            pagina = self.pagina("/")
+            pagina.set_checked("#recordar", recordar)
+            pagina.click("#qrIniciar")
+            pagina.wait_for_selector("#qrImagen svg", state="visible")
+            self.assertIn("QR", pagina.inner_text("#qrTexto") + "QR")
+            pagina.wait_for_selector("#qrCaja", state="hidden")
+            self.assertEqual(sfl.leer_token(), jwt if recordar else None)
+            self.assertEqual(sfl._TOKEN_SESION["valor"], "" if recordar else jwt)
+            self.assertEqual(pagina.is_checked("#recordar"), recordar)
+        finally:
+            sfl._TOKEN_SESION["valor"] = ""
+            sfl.api_post, sfl.qr_esperar = post_original, esperar_original
+            sfl.api_get = get_original
+            sfl.olvidar_token()
+            sfl._QR.update(estado="inactivo", svg="", mensaje="")
+
+    def test_qr_con_error_de_steam(self):
+        def falla(servicio, campos):
+            raise OSError("Steam no responde")
+
+        post_original = sfl.api_post
+        sfl.api_post = falla
+        sfl._QR.update(estado="inactivo", svg="", mensaje="")
+        try:
+            pagina = self.pagina("/")
+            pagina.click("#qrIniciar")
+            pagina.wait_for_selector("#qrTexto:has-text('Steam no responde')")
+            self.assertFalse(pagina.is_disabled("#qrIniciar"))
+        finally:
+            sfl.api_post = post_original
+            sfl._QR.update(estado="inactivo", svg="", mensaje="")
+
     def test_renovacion_token_caducado(self):
         carga = base64.urlsafe_b64encode(
             json.dumps({"exp": 1000000000}).encode()).decode().rstrip("=")
@@ -983,10 +1048,10 @@ class PruebaInterfaz(unittest.TestCase):
             self.assertTrue(pagina.is_visible("#avisoToken"))
             aviso = pagina.inner_text("#avisoToken")
             self.assertIn("caducado", aviso)
-            self.assertIn("cliente de Steam", aviso)
+            self.assertIn("QR", aviso)
             self.assertIn("caducada", pagina.inner_text("#estado"))
-            self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
-            self.assertEqual(pagina.evaluate("document.activeElement.id"), "token")
+            self.assertFalse(pagina.eval_on_selector("#manual", "d => d.open"))
+            self.assertEqual(pagina.evaluate("document.activeElement.id"), "qrIniciar")
         finally:
             sfl.olvidar_token()
 
@@ -998,7 +1063,7 @@ class PruebaInterfaz(unittest.TestCase):
             pagina = self.pagina("/")
             pagina.wait_for_selector("#avisoToken", state="visible")
             self.assertIn("bloqueado", pagina.inner_text("#avisoToken"))
-            self.assertTrue(pagina.eval_on_selector("#manual", "d => d.open"))
+            self.assertTrue(pagina.is_visible("#qrIniciar"))
             self.assertIn("bloquea", pagina.inner_text("#estado"))
             if os.name == "nt":
                 self.assertTrue(pagina.is_visible("#leerCliente"))

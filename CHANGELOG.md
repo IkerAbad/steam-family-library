@@ -1,5 +1,18 @@
 # Cambios
 
+## 3.3.0 — 2026-12-26
+
+- **Iniciar sesión con QR**: se aprueba en la app móvil de Steam y la app
+  recibe el token. Sirve en Windows, Linux y macOS, con Steam abierto o cerrado,
+  y sin copiar cookies. En la terminal, `--login-qr`.
+- La lectura del cliente de Steam en Windows y el pegado a mano siguen igual.
+- El QR lo dibuja el propio programa, sin dependencias nuevas.
+- Sin la casilla «recordar», el token del QR se queda en memoria y no se escribe
+  en el disco.
+- `--exportar` sin `--token` usa también el token guardado.
+- El token del QR dura unas 24 horas y Steam no deja renovarlo solo: al caducar
+  se escanea otro.
+
 ## 3.2.4 — 2026-12-09
 
 - La página explica el token según el sistema: en Windows sale de la caché del
