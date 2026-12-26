@@ -204,6 +204,19 @@ class PruebaLlamadas(unittest.TestCase):
             self.assertEqual(sf._QR["estado"], "ok")
             self.assertTrue((pathlib.Path(d) / "t.bin").exists())
 
+            # sin «recordar»: queda en memoria y no se escribe nada
+            (pathlib.Path(d) / "t.bin").unlink()
+            sf._QR.update(estado="inactivo", svg="", mensaje="")
+            sf.qr_sesion_iniciar(guardar=False)
+            for _ in range(100):
+                if sf._QR["estado"] != "esperando":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(sf._QR["estado"], "ok")
+            self.assertFalse((pathlib.Path(d) / "t.bin").exists())
+            self.assertEqual(sf._TOKEN_SESION["valor"], jwt)
+            sf._TOKEN_SESION["valor"] = ""
+
         # dirección rara: se rechaza
         with mock.patch.object(sf, "qr_iniciar", lambda: ("http://malo/", "1", "r")):
             sf._QR.update(estado="inactivo", svg="", mensaje="")

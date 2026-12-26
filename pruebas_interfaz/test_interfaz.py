@@ -968,6 +968,12 @@ class PruebaInterfaz(unittest.TestCase):
 
     def test_inicio_de_sesion_con_qr(self):
         """El botón pide el QR, lo dibuja y, al aprobarlo, guarda el token."""
+        self._entra_con_qr(recordar=True)
+
+    def test_qr_sin_recordar_no_escribe_el_token(self):
+        self._entra_con_qr(recordar=False)
+
+    def _entra_con_qr(self, recordar):
         import time
         carga = base64.urlsafe_b64encode(json.dumps(
             {"sub": "76561198000000000", "exp": time.time() + 86400}).encode()).decode().rstrip("=")
@@ -994,12 +1000,16 @@ class PruebaInterfaz(unittest.TestCase):
         sfl._QR.update(estado="inactivo", svg="", mensaje="")
         try:
             pagina = self.pagina("/")
+            pagina.set_checked("#recordar", recordar)
             pagina.click("#qrIniciar")
             pagina.wait_for_selector("#qrImagen svg", state="visible")
             self.assertIn("QR", pagina.inner_text("#qrTexto") + "QR")
             pagina.wait_for_selector("#qrCaja", state="hidden")
-            self.assertEqual(sfl.leer_token(), jwt)
+            self.assertEqual(sfl.leer_token(), jwt if recordar else None)
+            self.assertEqual(sfl._TOKEN_SESION["valor"], "" if recordar else jwt)
+            self.assertEqual(pagina.is_checked("#recordar"), recordar)
         finally:
+            sfl._TOKEN_SESION["valor"] = ""
             sfl.api_post, sfl.qr_esperar = post_original, esperar_original
             sfl.api_get = get_original
             sfl.olvidar_token()

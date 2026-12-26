@@ -3529,11 +3529,16 @@ def mostrar_qr(url):
 
 
 _QR = {"estado": "inactivo", "svg": "", "mensaje": ""}
+# Token de un QR aprobado sin «recordar»: vive solo aquí, hasta cerrar el programa.
+_TOKEN_SESION = {"valor": ""}
 _QR_CANDADO = threading.Lock()
 
 
-def qr_sesion_iniciar():
-    """Arranca el inicio de sesión por QR en segundo plano, para la interfaz web."""
+def qr_sesion_iniciar(guardar=True):
+    """Arranca el inicio de sesión por QR en segundo plano, para la interfaz web.
+
+    Con `guardar=False` el token no toca el disco: se queda en memoria.
+    """
     with _QR_CANDADO:
         if _QR["estado"] == "esperando":
             return
@@ -3549,7 +3554,11 @@ def qr_sesion_iniciar():
             url, cid, rid = qr_iniciar()
             dibuja(url)
             token = qr_esperar(cid, rid, espera=300, en_url=dibuja)
-            if not guardar_token(token):
+            if not guardar:
+                _TOKEN_SESION["valor"] = token
+            elif guardar_token(token):
+                _TOKEN_SESION["valor"] = ""
+            else:
                 raise OSError("no pude guardar el token en este equipo")
             _QR.update(estado="ok", svg="", mensaje="")
         except (OSError, ValueError) as e:
@@ -3907,7 +3916,7 @@ class Handler(BaseHTTPRequestHandler):
         idioma(cuerpo.get("idioma"))
 
         if self.path == "/api/qr/iniciar":
-            qr_sesion_iniciar()
+            qr_sesion_iniciar(bool(cuerpo.get("guardar", True)))
             self._enviar(200, {"ok": True})
             return
 
@@ -3916,7 +3925,7 @@ class Handler(BaseHTTPRequestHandler):
             token = normaliza_token(str(cuerpo.get("token") or ""))
             if not token:
                 # La página ya no recibe el token: si está guardado, se usa aquí.
-                token = leer_token() or ""
+                token = _TOKEN_SESION["valor"] or leer_token() or ""
             if not token:
                 caducado = bool(guardado) and token_caducado(guardado)
                 codigo = "token_caducado" if caducado else "token_ausente"
@@ -3940,6 +3949,7 @@ class Handler(BaseHTTPRequestHandler):
                 )})
                 return
             if token_caducado(token):
+                _TOKEN_SESION["valor"] = ""
                 self._enviar(400, {"ok": False, "codigo": "token_caducado", "error": tr(
                     "ese token ya ha caducado. Inicia sesión de nuevo con el QR",
                     "that token has already expired. Sign in again with the QR code",
@@ -4005,6 +4015,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/olvidar":
             olvidar_token()
+            _TOKEN_SESION["valor"] = ""
             olvidar_clave()
             self._enviar(200, {"ok": True})
             return
@@ -4657,7 +4668,7 @@ async function lanzar(auto) {
     }
     if (!$("recordar").checked) {
       $("token").value = "";
-      HAY_TOKEN = false;
+      HAY_TOKEN = TOKEN_SESION;
     } else {
       HAY_TOKEN = true;
     }
@@ -4685,13 +4696,16 @@ $("token").addEventListener("keydown", e => {
 });
 
 let QRSONDEO = null;
+let QRGUARDA = true;
+let TOKEN_SESION = false;
 async function qrInicia() {
   $("qrIniciar").disabled = true;
+  QRGUARDA = $("recordar").checked;
   $("qrCaja").hidden = false;
   $("qrImagen").innerHTML = "";
   $("qrTexto").textContent = T("qrPreparando");
   try {
-    await fetch("/api/qr/iniciar", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({idioma: IDIOMA})});
+    await fetch("/api/qr/iniciar", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({idioma: IDIOMA, guardar: QRGUARDA})});
   } catch (e) {}
   if (QRSONDEO) clearInterval(QRSONDEO);
   QRSONDEO = setInterval(qrSondea, 2000);
@@ -4714,7 +4728,8 @@ async function qrSondea() {
     if (d.estado === "ok") {
       $("qrCaja").hidden = true;
       HAY_TOKEN = true;
-      $("recordar").checked = true;
+      TOKEN_SESION = !QRGUARDA;
+      $("recordar").checked = QRGUARDA;
       muestraAvisoToken({guardado: false});
       await lanzar(true);
     } else if (d.estado === "error") {
@@ -4737,6 +4752,7 @@ $("olvidar").addEventListener("click", async e => {
   try { await fetch("/api/olvidar", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch (x) {}
   $("token").value = "";
   HAY_TOKEN = false;
+  TOKEN_SESION = false;
   muestraAvisoToken({guardado: false});
   ponEstado("olvidado");
 });
