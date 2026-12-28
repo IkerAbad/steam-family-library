@@ -235,4 +235,16 @@
 - Empaquetado con PyInstaller para Windows y Linux.
 - 99 pruebas, con integración contra un Steam falso y pruebas de navegador con Playwright.
 
-Versiones anteriores: ver los tags `v1.0.0` y `v1.0.1`.
+## 1.0.1 — 2026-11-19
+
+- Recuerda el token también en Linux y macOS (permisos 600).
+- Captura del panel en el README.
+- 12 pruebas nuevas de los endpoints HTTP.
+
+## 1.0.0 — 2026-11-19
+
+- Primera versión estable: un solo archivo, `steam_families.py`, sin dependencias.
+- Interfaz local: pegas el token una vez y se actualiza sola hasta que caduque.
+- Separa lo prestado de lo propio y detecta novedades con fecha.
+- Panel con buscador, filtros y atajo «Compras de la familia (90 días)».
+- Sin cookies: el token se guarda cifrado con DPAPI.
